@@ -137,22 +137,25 @@ fn push_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) ->
         p.tx.push_bytes(packet[n.to_u64()..packet.len])
         return watch_writes(mut poll,slot)
     }
-    if p.tx.len()+packet.len > 131072 { return false }
+    if p.tx.len()+packet.len > 131072 { Native.count(SLOW,1); return false }
     p.tx.push_bytes(packet)
     true
 }
 
 // A CQE belongs to one fd, even if the kernel completes sends out of order.
 // No detach, descriptor reuse or frame mutation until every send is drained.
-fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut dead: Vec<u64>) needs { std.sys.Poll } {
+fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut dead: Vec<u64>) -> u64 needs { std.sys.Poll } {
+    let waiting = 0u64
     for k in 0u64..n {
         let i = status[k*2].to_u64()
         let sent = status[k*2+1]
         if sent < 0 { dead.push(i); continue }
+        waiting += 1
         peers[i].tx.push_bytes(packet[sent.to_u64()..packet.len])
         peers[i].retry = peers[i].tx.len()
         if !watch_writes(mut poll,i) { dead.push(i) }
     }
+    waiting
 }
 
 fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, except: str, message: str, target: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
@@ -165,6 +168,9 @@ fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str
     let fds: [u32;256] = [0u32;256]
     let status: [i32;4096] = [0i32;4096]
     let used = 0u64
+    let written = 0u64
+    let late = 0u64
+    let queued = 0u64
     let batched = b.frame.len() <= 16384
     if batched { assert Native.begin(b.frame.view_of()) == 1 }
     for pos in 0u64..b.topics[id].members.len() {
@@ -181,19 +187,30 @@ fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str
             used += 1
             if used == depth {
                 let bad = Native.batch(fds[0..used],mut status)
-                if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+                written += used
+                late += bad
+                if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
                 used = 0
             }
-        } else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { dead.push(i) }
+        } else if peers[i].closing { continue }
+        else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { dead.push(i) }
+        else if peers[i].tx.len() == 0 { written += 1 }
+        else { queued += 1 }
     }
     if used > 0 {
         let bad = Native.batch(fds[0..used],mut status)
-        if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+        written += used
+        late += bad
+        if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
     }
     if batched {
         let bad = Native.finish(mut status)
-        if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+        late += bad
+        if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
     }
+    // With io_uring a batch also reports sends of the ones before it.
+    Native.count(WRITTEN,written-late)
+    Native.count(QUEUED,queued)
     for j in 0u64..dead.len() { drop_peer(mut peers[dead[j]],mut b,dead[j],mut poll) }
 }
 

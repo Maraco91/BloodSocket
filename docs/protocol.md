@@ -41,7 +41,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 
 | Status | Meaning |
 |---|---|
-| 200 | Published |
+| 200 | Accepted: it goes to everyone who is subscribed now. It does not say that each client has received it |
 | 400 | The body is not valid JSON or lacks a required field |
 | 401 | Wrong key, signature, timestamp or body checksum |
 | 404 | Unknown path or app id |

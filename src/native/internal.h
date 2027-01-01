@@ -1,4 +1,4 @@
-// Shared by tls.c, io_uring.c and addresses.c: the counters of the TLS profile and a few calls.
+// Shared by the C files of the server: the counters of the TLS profile and a few calls.
 #pragma once
 #include <stdint.h>
 
@@ -19,3 +19,4 @@ int32_t ur_detach(int32_t fd);
 int ip_init(void);
 int ip_enter(int fd);
 void ip_leave(int fd);
+int metrics_init(void);

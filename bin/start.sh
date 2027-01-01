@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 export BS_PORT="${BS_PORT:-8443}" BS_WORKERS="${BS_WORKERS:-4}"
 fail(){ echo "$*" >&2; exit 2; }
 ((${#BS_APP_SECRET} >= 32)) || fail 'BS_APP_SECRET must be at least 32 bytes'
+[[ -z ${BS_METRICS_TOKEN:-} || ${#BS_METRICS_TOKEN} -ge 16 ]] || fail 'BS_METRICS_TOKEN must be at least 16 characters'
 [[ $BS_PORT =~ ^[1-9][0-9]{0,4}$ && $BS_PORT -le 65535 ]] || fail 'BS_PORT must be between 1 and 65535'
 [[ $BS_WORKERS =~ ^([1-9]|1[0-6])$ ]] || fail 'BS_WORKERS must be between 1 and 16'
 # Every connection needs a descriptor. Raise the soft limit, never the hard one.

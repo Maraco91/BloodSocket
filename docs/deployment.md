@@ -72,3 +72,28 @@ Publications fail while the server is down. Send them from a queued job that tri
 `GET /healthz` returns `{"ok":true}` from whichever worker accepted the connection.
 
 The group lives and dies together. When a worker exits, or makes no progress for `BS_WATCHDOG` seconds, the supervisor stops all of them and exits with code 1. This keeps presence consistent: no worker is left with members that another one has forgotten. Clients are disconnected and Pusher JS reconnects by itself. In the tests the service is back about 2 seconds after a killed worker and about 6 seconds after a frozen one.
+
+## Metrics
+
+Set `BS_METRICS_TOKEN`, for example to the output of `openssl rand -hex 32`, and `GET /metrics` gives the numbers of all the workers together, in the format of [Prometheus](https://prometheus.io). Without the variable the page answers 404. It never contains names of channels or addresses.
+
+```yaml
+scrape_configs:
+  - job_name: bloodsocket
+    scheme: https
+    authorization:
+      credentials: <BS_METRICS_TOKEN>
+    static_configs:
+      - targets: [socket.example.org:8443]
+```
+
+| Metric, after `bloodsocket_` | Meaning |
+|---|---|
+| `connections` | Open WebSocket connections |
+| `unfinished_connections` | Connections still in handshake or request. The limit is `BS_PENDING` |
+| `publications_total{status}` | [Answers to publish requests](protocol.md#answers-to-a-publish-request). Many 503 mean that the server is too busy |
+| `sends_total{result}` | Events sent, one for each client. `written`: handed to the system at once, which does not say that the client has received it. `queued`: the client is behind, and the event waits |
+| `dropped_clients_total{reason}` | `slow`: more than 128 KiB were waiting for the client. `silent`: nothing from it for `BS_SILENCE` seconds |
+| `refused_connections_total{reason}` | `origin`: the page is not in `BS_ORIGINS`. `per_ip`: over `BS_PER_IP`. `pending`: unfinished, closed to make room for others |
+
+The counters start from zero when the server starts.

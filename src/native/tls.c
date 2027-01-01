@@ -143,7 +143,7 @@ int32_t bs_init(void) {
         return -1;
     }
     depth = ur_init();
-    if (depth <= 0 || !ip_init()) return -1;
+    if (depth <= 0 || !ip_init() || !metrics_init()) return -1;
     timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     struct itimerspec ts = {{1, 0}, {1, 0}};
     if (timer < 0 || timerfd_settime(timer, 0, &ts, NULL)) return -1;
@@ -172,8 +172,10 @@ int32_t bs_shut(int32_t listener) { return shutdown(listener, SHUT_RD); }
 
 uint64_t bs_depth(void) { return depth; }
 
+// 1 when done, -1 when its IP address has too many connections, 0 for anything else.
 int32_t bs_attach(int fd) {
-    if (fd < 0 || fd >= MAXFD || sessions[fd].done || sessions[fd].ssl || !ip_enter(fd)) return 0;
+    if (fd < 0 || fd >= MAXFD || sessions[fd].done || sessions[fd].ssl) return 0;
+    if (!ip_enter(fd)) return -1;
     int on = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 

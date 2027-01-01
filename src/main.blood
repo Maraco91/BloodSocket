@@ -59,14 +59,16 @@ fn stranger(mut p: Peer, mut names: Book, origin: str) -> bool needs { Native, s
         let shown = std.bytes.to_str(safe.view_of()) ?? ""
         std.os.eprint("page refused: ${shown} is not in BS_ORIGINS\n") ?? ()
     }
+    Native.count(ORIGIN,1)
     answer(mut p,403)
 }
 // A refused body is counted and thrown away, never collected. Answering only at
 // its end lets an honest client with a wrong secret read the 401.
-fn discard(mut p: Peer) -> bool {
+fn discard(mut p: Peer) -> bool needs { Native } {
     let n = p.rx.len()
     p.rx = std.bytes.Bytes.new()
     if p.need > n { p.need -= n; return true }
+    published(p.status)
     answer(mut p,p.status)
 }
 
@@ -89,6 +91,15 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.
             p.closing = true
             return true
         }
+        if line[0] == "GET" && line[1] == "/metrics" {
+            let reader = Native.reader(header(h,"Authorization"))
+            if reader != 1 { return answer(mut p,if reader == 0 { 401u64 } else { 404u64 }) }
+            let page = metrics()
+            let size = page.len
+            p.tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nConnection: close\r\nContent-Length: ${size}\r\n\r\n${page}")
+            p.closing = true
+            return true
+        }
         if line[0] == "POST" {
             let size = number(header(h,"Content-Length"))
             if size == 0 || size > 163840 { return false }
@@ -99,6 +110,7 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.
                 if p.need > n { return true }
             }
             let status = post(names,line[1],p.rx.view_of()[pos..pos+size]) ?? 400u64
+            published(status)
             return answer(mut p,status)
         }
         let appkey = names.key
@@ -135,7 +147,7 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.
                     if op == 8 { p.closing = true; break }
                 } else if op != 10 { return false }
                 pos += consumed
-                if p.tx.len() > 131072 { return false }
+                if p.tx.len() > 131072 { Native.count(SLOW,1); return false }
             },
             _ => { return false },
         }
@@ -179,6 +191,7 @@ fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool ne
         if !stale && !trusted && Native.time() < a.at+PATIENCE { return false }
         let _ = b.arrivals.pop_front()
         if stale || trusted { continue }
+        Native.count(PENDING,1)
         drop_peer(mut peers[i],mut b,i,mut poll)
         return true
     }
@@ -326,6 +339,7 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                     let ttl = if peers[j].open { silence } else { 15u64 }
                     let gone = now > peers[j].touched+ttl
                     let quiet = peers[j].open && now > peers[j].touched+silence*2/3
+                    if gone && peers[j].open { Native.count(SILENT,1) }
                     if gone || (quiet && !queue_frame(mut peers[j],j,b"\x89\x00",mut poll)) { drop_peer(mut peers[j],mut names,j,mut poll) }
                 }
             } else if id == 0 {
@@ -348,7 +362,9 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                         let _ = Native.crowded(0)
                     }
                     if raw < 0 { break }
-                    if Native.attach(raw) != 1 {
+                    let attached = Native.attach(raw)
+                    if attached != 1 {
+                        if attached == -1 { Native.count(PER_IP,1) }
                         std.sys.Net.close_quiet(move std.os.from_raw(raw))
                         continue
                     }
@@ -371,6 +387,8 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
             while receive(mut names,mut peers,mut poll,mut inbox) && Native.millis() < started+RING_TURN_MS {}
         }
         flush(mut names)
+        Native.gauge(OPEN,names.count-names.waiting)
+        Native.gauge(UNFINISHED,names.waiting)
         if names.stopping > 0 {
             if !wind_down(mut names,mut peers,mut poll) { return }
             continue

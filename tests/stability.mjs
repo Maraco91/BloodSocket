@@ -1,7 +1,7 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener certificate address stop
+//   bash tests/run.sh stability atomic payload listener certificate address stop metrics
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
@@ -72,6 +72,13 @@ async function publish(port,n,parallel){
     while(left-->0){const r=await post(port,'Tick','news');seen[r]=(seen[r]??0)+1}
   }))
   return seen
+}
+// GET /metrics as an object, for servers started with BS_METRICS_TOKEN set to this token.
+const token='test-token-of-24-letters'
+const page=(port,authorization)=>fetch(`https://127.0.0.1:${port}/metrics`,{headers:authorization?{authorization}:{}})
+async function numbers(port){
+  const lines=(await (await page(port,'Bearer '+token)).text()).split('\n').filter(l=>l&&l[0]!=='#')
+  return Object.fromEntries(lines.map(l=>[l.slice('bloodsocket_'.length,l.lastIndexOf(' ')),+l.split(' ').at(-1)]))
 }
 async function open(port){
   const ws=new WebSocket('wss://127.0.0.1:'+port+'/app/'+cfg.key,{origin:'https://demo.test'})
@@ -323,7 +330,7 @@ const tests={
   },
   // Connections that never finish give way. A storm of real clients does not.
   async unfinished(){
-    const {tls:port,pid,stop}=await node(1,{BS_PENDING:'64'})
+    const {tls:port,pid,stop}=await node(1,{BS_PENDING:'64',BS_METRICS_TOKEN:token})
     const silent=Array.from({length:400},()=>tcp(port,'127.0.0.1').on('error',()=>{}))
     await delay(300)
     const body=JSON.stringify({name:'Slow',channel:'news',data:'{}'}),start=performance.now()
@@ -340,6 +347,7 @@ const tests={
     assert(storm.every(c=>!c.closed))
     slow.socket.write(body)
     assert.equal(await slow.status(),200)
+    assert((await numbers(port))['refused_connections_total{reason="pending"}']>=400-64)
     await stop()
     return `new client in after ${(waited/1000).toFixed(1)} s behind 400 silent connections and 64 places, 300 real clients at once, slow signed upload kept`
   },
@@ -386,7 +394,7 @@ const tests={
   // Pusher JS sends no pings while events arrive, so a client that only listens is
   // silent for good. It must stay, and one that answers nothing must leave its room.
   async listener(){
-    const {tls:port,stop}=await node(2,{BS_SILENCE:'30'})
+    const {tls:port,stop}=await node(2,{BS_SILENCE:'30',BS_METRICS_TOKEN:token})
     const echo=official(port,'a'),heard=[],here=[],left=[],talker=await open(port),dead=await open(port)
     let ready=false,n=0
     echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
@@ -408,6 +416,7 @@ const tests={
     await until(()=>heard.length===n)
     assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
     assert.equal(left.length,1,'who left the room: '+JSON.stringify(left))
+    assert.equal((await numbers(port))['dropped_clients_total{reason="silent"}'],1)
     const [who,when]=left[0]
     assert(who==='ughost'&&when>29&&when<38,`${who} left after ${when.toFixed(1)} s`)
     await stop()
@@ -444,12 +453,62 @@ const tests={
     assert(took<3,`took ${took.toFixed(1)} s`)
     return `${accepted.length} accepted events delivered to ${members.length} clients, which left over ${(spread/1000).toFixed(1)} s, exit after ${took.toFixed(1)} s`
   },
+  // A client that stops reading loses its connection, and the one next to it loses
+  // nothing. The numbers of /metrics say what happened, to whoever has the token.
+  async metrics(){
+    const off=await node(1)
+    assert.equal((await page(off.tls,'Bearer ')).status,404)
+    await off.stop()
+    const {tls:port,stop}=await node(4,{BS_METRICS_TOKEN:token})
+    for(const wrong of [undefined,'Bearer','Bearer '+token.slice(1)+'x','Bearer '+token+'x'])assert.equal((await page(port,wrong)).status,401)
+    const fast=await open(port),slow=await open(port)
+    for(const c of [fast,slow]){
+      c.join('private-orders.7')
+      assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
+      c.got=[]
+      c.ws.on('message',b=>c.got.push(JSON.parse(b).event))
+    }
+    assert.equal(await post(port,'pusher:no','news'),422)
+    await assert.rejects(once(new WebSocket('wss://127.0.0.1:'+port+'/app/'+cfg.key,{origin:'https://other.invalid'}),'open'))
+    assert.equal((await numbers(port)).connections,2)
+    slow.ws.pause()
+    let n=0,batches=0,now
+    do{
+      for(let i=0;i<10;i++){
+        const body=JSON.stringify({batch:Array.from({length:10},()=>({name:'E'+n++,channel:'private-orders.7',data:'z'.repeat(10000)}))}),c=await raw(port)
+        c.socket.write(sign(body,'/apps/'+cfg.app+'/batch_events')+body)
+        assert.equal(await c.status(),200)
+        batches++
+      }
+      now=await numbers(port)
+      assert(n<10000,'the slow client is still connected')
+    }while(!now['dropped_clients_total{reason="slow"}'])
+    const all=Array.from({length:n},(_,i)=>'E'+i)
+    await until(()=>fast.got.length===n)
+    assert.deepEqual(fast.got,all)
+    now=await numbers(port)
+    assert.equal(now.connections,1)
+    assert.equal(now['refused_connections_total{reason="origin"}'],1)
+    assert.equal(now['dropped_clients_total{reason="slow"}'],1)
+    assert.equal(now['dropped_clients_total{reason="silent"}'],0)
+    assert.equal(now['publications_total{status="200"}'],batches)
+    assert.equal(now['publications_total{status="422"}'],1)
+    const written=now['sends_total{result="written"}'],queued=now['sends_total{result="queued"}']
+    assert(queued>0&&written+queued>n&&written+queued<2*n,`${written} written and ${queued} queued of ${n} events`)
+    // What did reach the slow client has no holes either.
+    slow.ws.resume()
+    await until(()=>slow.closed)
+    assert(slow.got.length>0&&slow.got.length<n)
+    assert.deepEqual(slow.got,all.slice(0,slow.got.length))
+    await stop()
+    return `${n} events of 10 KB in order to a fast client, its slow neighbour out after ${slow.got.length}, ${written} sends written and ${queued} queued`
+  },
   // BS_PER_IP counts an address over all the workers, and gives a place back when a
   // connection ends. This computer never counts: the app or a proxy may be on it.
   async address(){
     const host=Object.values(networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address
     if(!host)return 'SKIPPED, no address besides this computer'
-    const {tls:port,log,stop}=await node(4,{BS_HOST:'0.0.0.0',BS_PER_IP:'20'})
+    const {tls:port,log,stop}=await node(4,{BS_HOST:'0.0.0.0',BS_PER_IP:'20',BS_METRICS_TOKEN:token})
     const come=host=>new Promise(done=>{
       const socket=tls({host,port,servername:'localhost',ca:readFileSync(process.env.BS_TLS_CERT)})
       clients.push({ws:{terminate:()=>socket.destroy()}})
@@ -462,6 +521,7 @@ const tests={
     for(const socket of first.slice(0,7))socket.destroy()
     await delay(300)
     assert.equal((await enter(12)).length,7)
+    assert.equal((await numbers(port))['refused_connections_total{reason="per_ip"}'],20+5)
     await stop()
     assert(log().includes(`connection refused: ${host} already has 20, see BS_PER_IP\n`))
     return '20 connections of 40 from one address, 7 places given back and taken again, no limit for this computer'
