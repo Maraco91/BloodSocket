@@ -3,7 +3,7 @@ Package {
  version: "0.1.1"
  entry: "bloodsocket.main"
  ffi: Ffi {
-  symbols: ["bs_port","bs_init","bs_attach","bs_detach","bs_read","bs_buffered","bs_crowded","bs_beat","bs_worn","bs_pending","bs_silence","bs_write","bs_open","bs_send","bs_send_all","bs_millis","bs_next","bs_check","bs_checksum","bs_random","bs_time","bs_tick","bs_eligible","bs_depth","bs_compact","bs_begin","bs_fallback","bs_batch","bs_finish"]
+  symbols: ["bs_port","bs_init","bs_attach","bs_detach","bs_read","bs_buffered","bs_crowded","bs_beat","bs_worn","bs_pending","bs_silence","bs_write","bs_open","bs_send","bs_send_all","bs_millis","bs_next","bs_check","bs_checksum","bs_random","bs_time","bs_tick","bs_stop","bs_shut","bs_eligible","bs_depth","bs_compact","bs_begin","bs_fallback","bs_batch","bs_finish"]
   linux: Link { c_sources: ["src/native/shared_ring.c","src/native/tls.c","src/native/io_uring.c","src/native/addresses.c"], libs: ["ssl","crypto"] }
  }
 }

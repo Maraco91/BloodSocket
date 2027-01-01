@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/signalfd.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 #include <signal.h>
@@ -156,6 +157,18 @@ int32_t bs_tick(void) {
     renew();
     return 1;
 }
+
+// Becomes readable when the launcher, systemd or Ctrl-C asks to stop.
+int32_t bs_stop(void) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGINT);
+    return sigprocmask(SIG_BLOCK, &set, NULL) ? -1 : signalfd(-1, &set, SFD_CLOEXEC);
+}
+
+// Refuses new connections from now on. The open ones stay.
+int32_t bs_shut(int32_t listener) { return shutdown(listener, SHUT_RD); }
 
 uint64_t bs_depth(void) { return depth; }
 

@@ -61,8 +61,14 @@ sudo systemctl enable --now bloodsocket
 
 After a renewal, run the line with the two `.pem` files again. There is nothing to restart.
 
+## Stopping and restarting
+
+`docker compose restart`, `systemctl restart bloodsocket` and Ctrl-C stop the server in order. It refuses new connections, delivers every event that it has accepted, and then closes the clients with code 1001, spread over a second. Pusher JS comes back by itself one second after that. The stop takes about a second and a half, 4 seconds at most, and a client that is too slow to take its last events in that time loses them.
+
+Publications fail while the server is down. Send them from a queued job that tries again.
+
 ## Watching it
 
 `GET /healthz` returns `{"ok":true}` from whichever worker accepted the connection.
 
-The group lives and dies together. When a worker exits, or makes no progress for `BS_WATCHDOG` seconds, the supervisor stops all of them and exits with code 1. This keeps presence consistent: no worker is left with members that another one has forgotten. Clients are disconnected and Pusher JS reconnects by itself. In the tests the service is back about 2 seconds after a killed worker and about 8 seconds after a frozen one.
+The group lives and dies together. When a worker exits, or makes no progress for `BS_WATCHDOG` seconds, the supervisor stops all of them and exits with code 1. This keeps presence consistent: no worker is left with members that another one has forgotten. Clients are disconnected and Pusher JS reconnects by itself. In the tests the service is back about 2 seconds after a killed worker and about 6 seconds after a frozen one.

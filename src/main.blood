@@ -153,6 +153,7 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.
 fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
     if !p.live { return }
     if !p.open { names.waiting -= 1 }
+    names.count -= 1
     let raw = slot.to_i32()
     std.sys.Poll.deregister(mut poll,raw) ?? ()
     let _ = Native.release(raw)
@@ -230,6 +231,35 @@ fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slo
     true
 }
 
+// A stop on request, in milliseconds after it. The port is closed at once. Until
+// REQUESTS the publications that have begun can end, until DELIVERED the ring is emptied.
+// Then the clients get code 1001 (0x03e9) a few at a time, until GOODBYES: Pusher JS
+// comes back one second after it, so this spreads them out. At LIMIT the slowest are cut off.
+const REQUESTS: u64 = 200
+const DELIVERED: u64 = 300
+const GOODBYES: u64 = 1300
+const LIMIT: u64 = 3000
+
+// False when it is time to exit.
+fn wind_down(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
+    let age = Native.millis()-b.stopping
+    if age < REQUESTS { return true }
+    if !b.closed {
+        b.closed = true
+        for j in 0u64..peers.len() { if peers[j].live && !peers[j].open && !peers[j].closing { drop_peer(mut peers[j],mut b,j,mut poll) } }
+    }
+    if age >= DELIVERED {
+        let part = if age < GOODBYES { age-DELIVERED } else { GOODBYES-DELIVERED }
+        let end = peers.len()*part/(GOODBYES-DELIVERED)
+        while b.parted < end {
+            let j = b.parted
+            b.parted += 1
+            if peers[j].live && !goodbye(mut peers[j],j,b"\x03\xe9server stopping",mut poll) { drop_peer(mut peers[j],mut b,j,mut poll) }
+        }
+    }
+    b.count > 0 && age < LIMIT
+}
+
 pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Env } fails { std.sys.IoError } {
     provide { Native, std.os.Libc } { run()? }
 }
@@ -249,7 +279,8 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     let silence = Native.silence()
     let host = std.os.env("BS_HOST") ?? "127.0.0.1"
     let address = std.sys.SocketAddr.parse_ip(host,Native.port()) ?? return
-    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 4096, reuse_port: true })?
+    let door = std.os.into_raw(move std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 4096, reuse_port: true })?)
+    let listener = std.os.from_raw(door)
     defer { std.sys.Net.close_quiet(move listener) }
     std.sys.Net.set_nonblocking(listener,true)?
     let poll = std.sys.Poll.open()?
@@ -259,6 +290,10 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     assert notifier >= 0
     std.sys.Poll.register(mut poll,notifier,std.sys.Token { raw: 1 },std.sys.Interest.of(.Readable))?
     std.sys.Poll.register(mut poll,timer,std.sys.Token { raw: 2 },std.sys.Interest.of(.Readable))?
+    let stop = Native.stop()
+    assert stop >= 0
+    // Descriptor 3 is the shared memory, so no client has this number.
+    std.sys.Poll.register(mut poll,stop,std.sys.Token { raw: 3 },std.sys.Interest.of(.Readable))?
     let peers: Vec<Peer> = Vec.new()
     let events: Vec<std.sys.PollEvent> = Vec.new()
     let paused = false
@@ -267,13 +302,19 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     let inbox: [u8;81920] = [0u8;81920]
     loop {
         Native.beat()
-        let timeout: Option<u64> = if names.pending.len() > 0 { .Some(1000000u64) } else if paused { .Some(100000000u64) } else { .None }
+        let timeout: Option<u64> = if names.pending.len() > 0 { .Some(1000000u64) } else if names.stopping > 0 { .Some(10000000u64) } else if paused { .Some(100000000u64) } else { .None }
         let _ = std.sys.Poll.wait(mut poll,mut events,timeout)?
-        let inbound = false
+        let inbound = names.stopping > 0
         let resume = events.len() == 0
         for i in 0u64..events.len() {
             let id = events[i].token.raw
             if id == 1 { inbound = true }
+            else if id == 3 {
+                std.sys.Poll.deregister(mut poll,stop) ?? ()
+                std.sys.Poll.deregister_fd(mut poll,listener.borrow()) ?? ()
+                let _ = Native.shut(door)
+                names.stopping = Native.millis()
+            }
             else if id == 2 {
                 let _ = Native.tick()
                 resume = true
@@ -316,6 +357,7 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                     let now = Native.time()
                     peers[slot] = Peer { live: true, touched: now }
                     names.waiting += 1
+                    names.count += 1
                     names.arrivals.push_back(Arrival { slot, at: now })
                     std.sys.Poll.register(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
                 }
@@ -329,6 +371,10 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
             while receive(mut names,mut peers,mut poll,mut inbox) && Native.millis() < started+RING_TURN_MS {}
         }
         flush(mut names)
+        if names.stopping > 0 {
+            if !wind_down(mut names,mut peers,mut poll) { return }
+            continue
+        }
         if paused && (resume || (full && names.waiting < names.room)) {
             std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 0 },std.sys.Interest.of(.Readable))?
             paused = false

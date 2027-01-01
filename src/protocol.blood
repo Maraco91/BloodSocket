@@ -136,8 +136,9 @@ fn listed(b: Book, ch: str) -> bool {
 fn deny(mut p: Peer) {
     reply(mut p,"{\"event\":\"pusher:error\",\"data\":{\"code\":4009,\"message\":\"denied\"}}")
 }
+// Not while stopping: everybody is leaving, and nobody has left the room.
 fn unwatch(mut b: Book, p: Peer, ch: str) needs { Native } {
-    if ch.starts_with("presence-") {
+    if ch.starts_with("presence-") && b.stopping == 0 {
         let sid = p.sid
         announce(mut b,"DEL ${ch} ${sid} -")
     }

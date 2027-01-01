@@ -24,6 +24,8 @@ extern service Native {
     fn random() -> u64 = "bs_random"
     fn time() -> u64 = "bs_time"
     fn tick() -> i32 = "bs_tick"
+    fn stop() -> i32 = "bs_stop"
+    fn shut(listener: i32) -> i32 = "bs_shut"
     fn check(text: [u8], signature: [u8]) -> i32 = "bs_check"
     fn checksum(body: [u8], proof: [u8]) -> i32 = "bs_checksum"
     fn open() -> i32 = "bs_open"

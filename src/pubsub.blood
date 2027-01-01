@@ -29,6 +29,10 @@ struct Book {
     waiting: u64 = 0
     room: u64 = 0
     told: u64 = 0
+    count: u64 = 0
+    stopping: u64 = 0
+    closed: bool = false
+    parted: u64 = 0
     arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
 }
 
@@ -113,7 +117,13 @@ fn queue_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) -
     if Native.worn(slot.to_i32()) != 1 { return true }
     // This connection has used up its TLS key. The frame above still goes out,
     // then code 4200 (0x1068) asks Pusher JS to reconnect at once.
-    ws_encode_frame_into(mut p.tx,true,8,b"\x10hrenew connection",.None)
+    goodbye(mut p,slot,b"\x10hrenew connection",mut poll)
+}
+
+// Closes a WebSocket after everything that is queued for it. reason: code and text.
+fn goodbye(mut p: Peer, slot: u64, reason: [u8], mut poll: std.sys.Poller) -> bool needs { std.sys.Poll } {
+    if p.closing { return true }
+    ws_encode_frame_into(mut p.tx,true,8,reason,.None)
     p.closing = true
     watch_writes(mut poll,slot)
 }

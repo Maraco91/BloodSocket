@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "shared_memory.h"
 
-enum { POLL_MS = 100, STARTUP_S = 30, GRACE_S = 2 };
+enum { POLL_MS = 100, STARTUP_S = 30, GRACE_S = 4 };
 
 static volatile sig_atomic_t stopping;
 
@@ -126,8 +126,10 @@ int main(void) {
             }
         }
     }
+    // On request the workers say goodbye to their clients. After a failure every
+    // moment counts, and the state of the others is not complete anyway.
     for (int i = 0; i < launched; i++)
-        if (kids[i]) kill(kids[i], SIGTERM);
+        if (kids[i]) kill(kids[i], stopping ? SIGTERM : SIGKILL);
     // A stopped or stuck worker never acts on SIGTERM. Do not wait for it forever.
     for (int t = 0; left > 0 && t < GRACE_S * 20; t++) {
         while (reap(kids, launched, NULL, WNOHANG) > 0) left--;

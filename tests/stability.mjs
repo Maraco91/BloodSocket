@@ -1,7 +1,7 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener certificate address
+//   bash tests/run.sh stability atomic payload listener certificate address stop
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
@@ -413,6 +413,37 @@ const tests={
     await stop()
     return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30`
   },
+  // A stop on request loses nothing that was accepted. Every client gets each event whose
+  // publication got a 200, then code 1001, and not all of them in the same instant.
+  async stop(){
+    const {tls:port,process:p}=await node(4),members=await Promise.all(Array.from({length:200},()=>open(port)))
+    for(const c of members){
+      c.join('private-orders.7')
+      assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
+      c.got=new Set()
+      c.ws.on('message',b=>c.got.add(JSON.parse(b).event)).on('close',()=>{c.left=performance.now()})
+    }
+    const accepted=[]
+    let n=0,on=true
+    const traffic=Promise.all(Array.from({length:16},async()=>{while(on){const name='E'+n++;if(await post(port,name,'private-orders.7')===200)accepted.push(name);else await delay(5)}}))
+    await delay(500)
+    const asked=performance.now()
+    p.kill('SIGTERM')
+    await until(()=>p.exitCode!==null,5000)
+    const took=(performance.now()-asked)/1000
+    on=false
+    await traffic
+    assert.equal(p.exitCode,0)
+    await until(()=>members.every(c=>c.closed))
+    for(const c of members){
+      assert.equal(c.code,1001)
+      for(const name of accepted)assert(c.got.has(name),name+' was accepted and not delivered')
+    }
+    const left=members.map(c=>c.left-asked).sort((a,b)=>a-b),spread=left.at(-1)-left[0]
+    assert(spread>500,`all gone in ${Math.round(spread)} ms`)
+    assert(took<3,`took ${took.toFixed(1)} s`)
+    return `${accepted.length} accepted events delivered to ${members.length} clients, which left over ${(spread/1000).toFixed(1)} s, exit after ${took.toFixed(1)} s`
+  },
   // BS_PER_IP counts an address over all the workers, and gives a place back when a
   // connection ends. This computer never counts: the app or a proxy may be on it.
   async address(){
@@ -553,7 +584,7 @@ const tests={
     return `60 events up to 10240 bytes intact for ${members.length} clients, 61 KB once escaped, 10241 bytes get 413`
   },
   // Acceptance: with the restart settings of the real unit, the service returns
-  // by itself after a frozen and after a killed worker.
+  // by itself after a frozen and after a killed worker, and after "systemctl restart".
   async restart(){
     try{execFileSync('systemctl',['--user','show-environment'],{stdio:'ignore'})}catch{return 'SKIPPED, no systemd user session'}
     const root=fileURLToPath(new URL('..',import.meta.url)),port=await freePort(),unit='bloodsocket-test-'+process.pid
@@ -577,11 +608,11 @@ const tests={
       for(const c of ghosts)assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
       await until(()=>here.length===1)
       const times=[]
-      for(const [n,signal] of ['SIGSTOP','SIGKILL'].entries()){
+      for(const [n,signal] of ['SIGSTOP','SIGKILL','restart'].entries()){
         const old=main(),traffic=load(port)
         await delay(300)
         const start=performance.now()
-        process.kill(workers(old)[1],signal)
+        if(signal==='restart')spawn('systemctl',['--user','restart',unit],{stdio:'inherit'});else process.kill(workers(old)[1],signal)
         await until(()=>main()!==old&&main()>0,15000)
         while(!await up())assert(performance.now()-start<15000,'still down after 15 s')
         times.push((performance.now()-start)/1000)
@@ -593,7 +624,7 @@ const tests={
         assert.equal(await post(port,'Ready','private-orders.7',JSON.stringify({id:n})),200)
         await until(()=>orders.includes(n))
       }
-      return `back after ${times[0].toFixed(1)} s from a frozen worker and ${times[1].toFixed(1)} s from a killed one, Echo reconnected, no ghosts in the room`
+      return `back after ${times[0].toFixed(1)} s from a frozen worker and ${times[1].toFixed(1)} s from a killed one, ${times[2].toFixed(1)} s for a restart on request, Echo reconnected, no ghosts in the room`
     }finally{execFileSync('systemctl',['--user','stop',unit])}
   },
 }
