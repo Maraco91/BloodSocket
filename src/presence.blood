@@ -31,7 +31,7 @@ fn snapshot(room: Room) -> str {
     "{\"presence\":{\"count\":${count},\"ids\":[${list}],\"hash\":{${hash}}}}"
 }
 // A full room refuses this subscription only. Echo reports it through .error().
-fn refuse(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str) needs { Native, std.sys.Poll, std.sys.Net } {
+fn refuse(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let .Some(id) = b.ids.get_cloned_str(name) else { return }
     for j in 0u64..b.topics[id].members.len() {
         let k = b.topics[id].members[j].to_u64()
@@ -44,7 +44,7 @@ fn refuse(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str
         return
     }
 }
-fn change_room(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str, raw: str, add: bool) needs { Native, std.sys.Poll, std.sys.Net } fails { std.json.Bad } {
+fn change_room(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str, raw: str, add: bool) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } fails { std.json.Bad } {
     let idx = 0u64
     while idx < b.rooms.len() && b.rooms[idx].name != name { idx += 1 }
     if idx == b.rooms.len() {

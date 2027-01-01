@@ -20,7 +20,7 @@ What you send is published under the [MIT license](LICENSE) of the project.
 
 ## Build
 
-You need x86-64 Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28, a C compiler, the Linux headers and the OpenSSL 3 development files (`libssl-dev`):
+You need x86-64 Linux, [Blood](https://github.com/anomalyco/blood) 0.0.30, a C compiler, the Linux headers and the OpenSSL 3 development files (`libssl-dev`):
 
 ```bash
 bash scripts/build.sh
@@ -28,7 +28,7 @@ bash scripts/build.sh
 
 It checks the Blood code, runs the unit tests and writes `bin/bloodsocket`, `bin/launcher` and their checksums. If you change `src/`, commit all three.
 
-The two programs are in the repository so that the server starts without the Blood compiler, a 150 MB download. You do not have to trust them: at every change GitHub builds them again from the source and compares them. On Ubuntu 24.04, with Blood 0.0.28, Clang 18.1.3, GCC 13.3.0 and the headers of OpenSSL 3.0.13, a rebuild gives the same bytes. Only the compiler's own version stamp may differ.
+The two programs are in the repository so that the server starts without the Blood compiler, a 136 MB download. You do not have to trust them: at every change GitHub builds them again from the source and compares them. On Ubuntu 24.04, with Blood 0.0.30, LLVM 20 (`libllvm20`), Clang 18.1.3, GCC 13.3.0 and the headers of OpenSSL 3.0.13, a rebuild gives the same bytes. Only the compiler's own version stamp may differ.
 
 ## Test
 

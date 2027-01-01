@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compiles the server into bin/, after checking and testing the Blood code.
-# Needs Blood 0.0.28, a C compiler and the OpenSSL 3 headers (libssl-dev).
+# Needs Blood 0.0.30, a C compiler and the OpenSSL 3 headers (libssl-dev).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 blood check

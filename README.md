@@ -118,7 +118,7 @@ Anyone can [open an issue](https://github.com/Maraco91/bloodsocket/issues/new/ch
 
 ## License
 
-[MIT](LICENSE). The WebSocket framing in `src/websocket.blood` derives from Blood, also under MIT: see [`LICENSE-Blood`](LICENSE-Blood). The compiled server also contains parts of Blood's standard library, with its [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.28/THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE). The WebSocket framing in `src/websocket.blood` derives from Blood, also under MIT: see [`LICENSE-Blood`](LICENSE-Blood). The compiled server also contains parts of Blood's standard library, with its [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.30/THIRD-PARTY-NOTICES.md).
 
 BloodSocket is an independent project. It is not affiliated with, or endorsed by, Blood, Laravel, Pusher or the projects it is compared with. Their names and logos belong to their owners.
 

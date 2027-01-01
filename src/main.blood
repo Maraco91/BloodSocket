@@ -132,7 +132,7 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native } {
     true
 }
 
-fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, Native } {
+fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
     if !p.live { return }
     if !p.open { names.waiting -= 1 }
     let raw = slot.to_i32()
@@ -151,7 +151,7 @@ fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) 
 // for longest. Real clients need a moment, so nobody goes before PATIENCE
 // seconds, and never a publisher whose signature has been accepted.
 const PATIENCE: u64 = 3
-fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll, Native } {
+fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
     loop {
         let a = match b.arrivals.front() { .Some(first) => first, .None => { return false } }
         let i = a.slot
@@ -213,9 +213,9 @@ fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slo
 }
 
 pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Env } fails { std.sys.IoError } {
-    provide { Native } { run()? }
+    provide { Native, std.os.Libc } { run()? }
 }
-fn run() needs { std.sys.Net, std.sys.Poll, std.sys.Env, Native } fails { std.sys.IoError } {
+fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } fails { std.sys.IoError } {
     let names = Book {}
     names.app = std.os.env("BS_APP_ID") ?? ""
     names.key = std.os.env("BS_APP_KEY") ?? ""

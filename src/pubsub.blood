@@ -144,7 +144,7 @@ fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut poll: 
     }
 }
 
-fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, except: str, message: str, target: str) needs { Native, std.sys.Poll, std.sys.Net } {
+fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, except: str, message: str, target: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let .Some(id) = b.ids.get_cloned_str(name) else { return }
     b.frame.clear()
     ws_encode_frame_into(mut b.frame,true,1,message,.None)
@@ -201,7 +201,7 @@ fn flush(mut b: Book) needs { Native } {
 }
 
 // False when this worker has consumed every message in the ring.
-fn receive(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut inbox: [u8]) -> bool needs { Native, std.sys.Poll, std.sys.Net } {
+fn receive(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut inbox: [u8]) -> bool needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let n = Native.next(mut inbox)
     if n == 0 { return false }
     if inbox[0..4].eq(b"PUB ") { deliver(mut b,mut peers,mut poll,inbox[0..n]) }
@@ -227,7 +227,7 @@ fn publication(channels: Vec<str>, except: str, event: str, data: str) -> str {
     let split = head.len
     "PUB ${except} ${count} ${split} ${names} ${head},\"data\":${d}}"
 }
-fn deliver(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net } {
+fn deliver(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let at = 4u64
     let except = word(data,mut at)
     let count = number(word(data,mut at))
@@ -243,7 +243,7 @@ fn deliver(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u
         fanout(mut b,mut peers,mut poll,name,except,"${head}\"${name}\"${tail}","")
     }
 }
-fn dispatch(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net } {
+fn dispatch(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let n = data.len
     if n < 7 { return }
     let end = topic_end(data)

@@ -38,7 +38,7 @@
 
 ## Why some of it is C
 
-The logic of the server is in Blood: event loop, HTTP, WebSocket, Pusher protocol, channels and presence. That is more than half of the code. The C files deal with OpenSSL and the kernel, and each one is there for a reason that holds for Blood 0.0.28:
+The logic of the server is in Blood: event loop, HTTP, WebSocket, Pusher protocol, channels and presence. That is more than half of the code. The C files deal with OpenSSL and the kernel, and each one is there for a reason that holds for Blood 0.0.30:
 
 - **`tls.c`.** Blood has its own TLS and cryptography, but its guide calls them early, unaudited and not for production. OpenSSL is also what hands connections over to kernel TLS.
 - **`io_uring.c`.** In Blood's io_uring library every send owns its buffer. This server sends one frame to thousands of sockets from the same memory, through registered descriptors.
