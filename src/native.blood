@@ -19,6 +19,7 @@ extern service Native {
     fn beat() = "bs_beat"
     fn worn(fd: i32) -> i32 = "bs_worn"
     fn pending() -> u64 = "bs_pending"
+    fn silence() -> u64 = "bs_silence"
     fn write(fd: i32, packet: [u8]) -> i32 = "bs_write"
     fn random() -> u64 = "bs_random"
     fn time() -> u64 = "bs_time"

@@ -221,6 +221,9 @@ uint64_t bs_pending(void) {
     return n < 16 ? 16 : n;
 }
 
+// Seconds without a word from a client before it is disconnected.
+uint64_t bs_silence(void) { return bs_setting("BS_SILENCE", 90, 30, 3600); }
+
 // Optional short-lived TLS 1.3 data sockets only. Both offload directions
 // must be active. Keep OpenSSL for HTTPS, partial offload and pending bytes.
 int32_t bs_compact(int fd) {

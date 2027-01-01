@@ -384,34 +384,34 @@ const tests={
     return `closed with 4200 after ${Math.min(...counts)}-${Math.max(...counts)} ordered messages, Echo came back by itself`
   },
   // Pusher JS sends no pings while events arrive, so a client that only listens is
-  // silent for good. It must stay, and one that answers nothing at all must go.
-  // The server's clock runs 20 times as fast: 300 seconds of silence are 15 here.
+  // silent for good. It must stay, and one that answers nothing must leave its room.
   async listener(){
-    const dir=mkdtempSync(tmpdir()+'/bloodsocket-'),clock=dir+'/clock.so'
-    try{
-      execFileSync('cc',['-shared','-fPIC','-O2',fileURLToPath(new URL('fast_clock.c',import.meta.url)),'-o',clock])
-      const {tls:port,stop}=await node(2,{LD_PRELOAD:clock})
-      const echo=official(port,'a'),heard=[],talker=await open(port),dead=await raw(port)
-      dead.socket.write('GET /app/'+cfg.key+' HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n')
-      assert.equal(await dead.status(),101)
-      let ready=false
-      echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
-      talker.join('private-orders.7')
-      assert.equal(await answer(talker),'pusher_internal:subscription_succeeded')
-      await until(()=>ready)
-      const first=echo.socketId(),start=performance.now()
-      let n=0
-      while(performance.now()-start<24000){
-        talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
-        await delay(250)
-        assert.equal(echo.socketId(),first,`listener disconnected after ${((performance.now()-start)/1000).toFixed(1)} s`)
-      }
-      await until(()=>heard.length===n)
-      assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
-      assert(dead.socket.destroyed,'a dead client is still connected')
-      await stop()
-      return `${n} events in a row to a client that only listens, over 480 s of the server's clock, and a dead one dropped`
-    }finally{rmSync(dir,{recursive:true})}
+    const {tls:port,stop}=await node(2,{BS_SILENCE:'30'})
+    const echo=official(port,'a'),heard=[],here=[],left=[],talker=await open(port),dead=await open(port)
+    let ready=false,n=0
+    echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
+    talker.join('private-orders.7')
+    assert.equal(await answer(talker),'pusher_internal:subscription_succeeded')
+    dead.join('presence-room.7','ghost')
+    assert.equal(await answer(dead),'pusher_internal:subscription_succeeded')
+    const start=performance.now(),elapsed=()=>(performance.now()-start)/1000
+    dead.ws.pause()
+    echo.join('room.7').here(x=>here.push(...x.map(u=>u.id??u.name))).leaving(u=>left.push([u.id??u.name,elapsed()]))
+    await until(()=>ready&&here.length)
+    assert.deepEqual(here.sort(),['a','ughost'])
+    const first=echo.socketId()
+    while(elapsed()<40){
+      talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
+      await delay(250)
+      assert.equal(echo.socketId(),first,`listener disconnected after ${elapsed().toFixed(1)} s`)
+    }
+    await until(()=>heard.length===n)
+    assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
+    assert.equal(left.length,1,'who left the room: '+JSON.stringify(left))
+    const [who,when]=left[0]
+    assert(who==='ughost'&&when>29&&when<38,`${who} left after ${when.toFixed(1)} s`)
+    await stop()
+    return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30`
   },
   // A renewed certificate serves new connections without a restart, and nobody is
   // disconnected. Files that do not work, or not together, leave the old one in use.
