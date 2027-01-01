@@ -16,7 +16,7 @@ Everything is set through environment variables. These are the ones you normally
 | `BS_PENDING` | `8192` | Connections still in handshake or request, for the whole group |
 | `BS_METRICS_TOKEN` | none | Turns on [`GET /metrics`](deployment.md#metrics) for whoever sends this token, at least 16 characters |
 | `BS_PER_IP` | `0` | Connections that one IP address may have at the same time, over all workers. `0` means no limit. An IPv6 network (/64) counts as one address, and this computer never counts. Offices and mobile networks share one address among many people, so stay high. Leave it off where the server does not see the real addresses: behind a proxy on another machine, with rootless Docker or with Docker Desktop |
-| `BS_SILENCE` | `90` | Seconds without a word from a client before it is disconnected and leaves its presence channels, 30 to 3600. The server sends a ping after two thirds of them. Raise it if clients often lose the network for longer |
+| `BS_SILENCE` | `90` | Seconds without a word from a client before it is disconnected and leaves its presence channels, 30 to 3600. The server sends a ping after half to two thirds of them, not to everyone at the same time. Raise it if clients often lose the network for longer |
 | `BS_WATCHDOG` | `5` | Seconds without progress before a stuck worker brings the group down. Minimum 2, or 0 to disable |
 
 ## Kernel TLS and io_uring

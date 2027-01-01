@@ -35,7 +35,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 | Incoming WebSocket message | 16 KiB, in a single frame |
 | Timestamp of a signed request | Within 300 seconds of the server clock |
 | Data queued for a slow client | 128 KiB, then it is disconnected |
-| Silence from a client | After 60 seconds the server sends a WebSocket ping, which browsers and client libraries answer by themselves. After 90 it disconnects the client. See [`BS_SILENCE`](configuration.md) |
+| Silence from a client | After 45 to 60 seconds the server sends a WebSocket ping, which browsers and client libraries answer by themselves. After 90 it disconnects the client. See [`BS_SILENCE`](configuration.md) |
 
 ## Answers to a publish request
 

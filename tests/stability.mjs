@@ -407,6 +407,9 @@ const tests={
     echo.join('room.7').here(x=>here.push(...x.map(u=>u.id??u.name))).leaving(u=>left.push([u.id??u.name,elapsed()]))
     await until(()=>ready&&here.length)
     assert.deepEqual(here.sort(),['a','ughost'])
+    // These came together and say nothing. The server asks all of them, but not at once.
+    const asked=[],silent=await Promise.all(Array.from({length:200},()=>open(port)))
+    for(const c of silent)c.ws.once('ping',()=>asked.push(performance.now()))
     const first=echo.socketId()
     while(elapsed()<40){
       talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
@@ -419,8 +422,11 @@ const tests={
     assert.equal((await numbers(port))['dropped_clients_total{reason="silent"}'],1)
     const [who,when]=left[0]
     assert(who==='ughost'&&when>29&&when<38,`${who} left after ${when.toFixed(1)} s`)
+    assert(asked.length===200&&silent.every(c=>!c.closed),`${asked.length} of 200 silent clients got a ping`)
+    const burst=Math.max(...asked.map(t=>asked.filter(u=>u>=t&&u<t+300).length))
+    assert(burst<70,`${burst} of 200 pings at once`)
     await stop()
-    return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30`
+    return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30, at most ${burst} of 200 pings at once`
   },
   // A stop on request loses nothing that was accepted. Every client gets each event whose
   // publication got a 200, then code 1001, and not all of them in the same instant.

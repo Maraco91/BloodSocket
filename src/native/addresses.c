@@ -60,7 +60,8 @@ static int address(int fd, unsigned char who[16], char text[INET6_ADDRSTRLEN]) {
 static _Atomic uint32_t *counter(uint64_t mark, int row) { return &rows[row][(mark >> (16 * row)) % IP_COLUMNS]; }
 
 void ip_leave(int fd) {
-    for (int i = 0; marks[fd] && i < IP_ROWS; i++)
+    if (!marks[fd]) return; // without a limit nothing is written, and the array takes no memory
+    for (int i = 0; i < IP_ROWS; i++)
         atomic_fetch_sub_explicit(counter(marks[fd], i), 1, memory_order_relaxed);
     marks[fd] = 0;
 }

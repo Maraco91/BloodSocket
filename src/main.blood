@@ -286,8 +286,8 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     let timer = Native.setup()
     assert timer >= 0
     names.room = Native.pending()
-    // Pusher JS sends no pings while events arrive. So after two thirds of this time
-    // the server asks with a ping of its own, which browsers and WebSocket libraries
+    // Pusher JS sends no pings while events arrive. So between half and two thirds of this
+    // time the server asks with a ping of its own, which browsers and WebSocket libraries
     // answer by themselves. At the end of it nobody is there.
     let silence = Native.silence()
     let host = std.os.env("BS_HOST") ?? "127.0.0.1"
@@ -332,13 +332,17 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                 let _ = Native.tick()
                 resume = true
                 ticks += 1
-                if ticks % 5 != 0 { continue }
+                // One client in five each second. And those that came together are not asked
+                // together: 100,000 pings at once would hold up the events.
                 let now = Native.time()
-                for j in 0u64..peers.len() {
+                let next = ticks % 5
+                while next < peers.len() {
+                    let j = next
+                    next += 5
                     if !peers[j].live { continue }
                     let ttl = if peers[j].open { silence } else { 15u64 }
                     let gone = now > peers[j].touched+ttl
-                    let quiet = peers[j].open && now > peers[j].touched+silence*2/3
+                    let quiet = peers[j].open && now > peers[j].touched+silence/2+(j/5)%(silence/6+1)
                     if gone && peers[j].open { Native.count(SILENT,1) }
                     if gone || (quiet && !queue_frame(mut peers[j],j,b"\x89\x00",mut poll)) { drop_peer(mut peers[j],mut names,j,mut poll) }
                 }
