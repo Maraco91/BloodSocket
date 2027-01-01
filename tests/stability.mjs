@@ -1,16 +1,17 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload
+//   bash tests/run.sh stability atomic payload listener
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
 import {request} from 'node:https'
 import {once} from 'node:events'
-import {existsSync,readFileSync} from 'node:fs'
+import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {execFileSync,spawn} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
 import {setDefaultResultOrder} from 'node:dns'
+import {tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {strict as assert} from 'node:assert'
@@ -381,6 +382,36 @@ const tests={
     await until(()=>orders.at(-1)==='after')
     await stop()
     return `closed with 4200 after ${Math.min(...counts)}-${Math.max(...counts)} ordered messages, Echo came back by itself`
+  },
+  // Pusher JS sends no pings while events arrive, so a client that only listens is
+  // silent for good. It must stay, and one that answers nothing at all must go.
+  // The server's clock runs 20 times as fast: 300 seconds of silence are 15 here.
+  async listener(){
+    const dir=mkdtempSync(tmpdir()+'/bloodsocket-'),clock=dir+'/clock.so'
+    try{
+      execFileSync('cc',['-shared','-fPIC','-O2',fileURLToPath(new URL('fast_clock.c',import.meta.url)),'-o',clock])
+      const {tls:port,stop}=await node(2,{LD_PRELOAD:clock})
+      const echo=official(port,'a'),heard=[],talker=await open(port),dead=await raw(port)
+      dead.socket.write('GET /app/'+cfg.key+' HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n')
+      assert.equal(await dead.status(),101)
+      let ready=false
+      echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
+      talker.join('private-orders.7')
+      assert.equal(await answer(talker),'pusher_internal:subscription_succeeded')
+      await until(()=>ready)
+      const first=echo.socketId(),start=performance.now()
+      let n=0
+      while(performance.now()-start<24000){
+        talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
+        await delay(250)
+        assert.equal(echo.socketId(),first,`listener disconnected after ${((performance.now()-start)/1000).toFixed(1)} s`)
+      }
+      await until(()=>heard.length===n)
+      assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
+      assert(dead.socket.destroyed,'a dead client is still connected')
+      await stop()
+      return `${n} events in a row to a client that only listens, over 480 s of the server's clock, and a dead one dropped`
+    }finally{rmSync(dir,{recursive:true})}
   },
   // A publication reaches all its channels or none. One worker is paused while
   // the others publish, so the ring does fill up: each POST must answer 200 with

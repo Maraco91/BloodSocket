@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Built with Blood 0.0.30**: the server program goes from 626 to 445 KB. Speed and memory stay the same.
+- **Clients that only listen stay connected**: Pusher JS sends no pings while events arrive, so on a busy channel it was disconnected after 5 minutes. Now the server sends a ping before it gives up on a client.
+- **Built with Blood 0.0.30**: the server program goes from 626 to 446 KB. Speed and memory stay the same.
 
 ## 0.1.0, 2027-01-01
 

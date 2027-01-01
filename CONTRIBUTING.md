@@ -45,7 +45,7 @@ LARAVEL_APP=/path/to/laravel npm run test:laravel   # needs PHP and a Laravel 12
 
 - One stability test: `bash tests/run.sh stability flood`. Each name is a function in `tests/stability.mjs`.
 - On the compact profile with io_uring: `bash scripts/with-ktls.sh bash tests/run.sh protocol`. It needs [kernel TLS](docs/deployment.md#kernel-tls).
-- The `renew` test needs kernel TLS too.
+- The `renew` test needs kernel TLS too, and `listener` a C compiler.
 - The `restart` test uses a systemd user service and is skipped where there is none.
 - `tests/laravel-app.php` logs in test users without a password. Never deploy it.
 

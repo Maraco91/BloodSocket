@@ -165,6 +165,12 @@ fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool ne
     }
 }
 
+// Seconds without a word from a client. Pusher JS sends no pings while events
+// arrive, so after QUIET the server asks with a ping of its own, which browsers
+// and WebSocket libraries answer by themselves. Nobody is there after SILENT.
+const QUIET: u64 = 120
+const SILENT: u64 = 300
+
 // One read per turn, at most one TLS record. The poller is level triggered:
 // unread bytes wake this socket again after the ring and the other peers.
 const READS_PER_TURN: u64 = 1
@@ -259,8 +265,11 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                 if ticks % 5 != 0 { continue }
                 let now = Native.time()
                 for j in 0u64..peers.len() {
-                    let ttl = if peers[j].open { 300u64 } else { 15u64 }
-                    if peers[j].live && now > peers[j].touched+ttl { drop_peer(mut peers[j],mut names,j,mut poll) }
+                    if !peers[j].live { continue }
+                    let ttl = if peers[j].open { SILENT } else { 15u64 }
+                    let gone = now > peers[j].touched+ttl
+                    let quiet = peers[j].open && now > peers[j].touched+QUIET
+                    if gone || (quiet && !queue_frame(mut peers[j],j,b"\x89\x00",mut poll)) { drop_peer(mut peers[j],mut names,j,mut poll) }
                 }
             } else if id == 0 {
                 for _ in 0..64 {
