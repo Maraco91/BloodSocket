@@ -28,6 +28,7 @@ struct Book {
     vacant: Vec<u64> = Vec.new()
     waiting: u64 = 0
     room: u64 = 0
+    told: u64 = 0
     arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
 }
 

@@ -7,7 +7,7 @@ Everything is set through environment variables. These are the ones you normally
 | `BS_TLS_CERT`, `BS_TLS_KEY` | required | PEM certificate chain and private key. [Renewed files](deployment.md#renewing-the-certificate) need no restart |
 | `BS_APP_ID`, `BS_APP_KEY` | required | App identifiers, as in Pusher. The key is public |
 | `BS_APP_SECRET` | required | Signing secret, at least 32 bytes |
-| `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces. Clients that send no `Origin` header are accepted |
+| `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces, as in `https://shop.example.org`. The log names the ones that are refused. Clients that send no `Origin` header are accepted |
 | `BS_PUBLIC` | none | Public channels that anyone with the key may join, comma separated |
 | `BS_HOST` | `127.0.0.1` | IP address to listen on. The Docker image uses `0.0.0.0` |
 | `BS_PORT` | `8443` | Port for both HTTPS and WSS. With Docker, change `BS_LISTEN` instead |

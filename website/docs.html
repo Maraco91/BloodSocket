@@ -210,7 +210,7 @@ echo.<i class="f">channel</i>(<i class="s">'news'</i>).<i class="f">listen</i>(<
  <h2>If it doesn’t work</h2>
  <dl>
   <dt>The browser can’t connect</dt>
-  <dd>Open <code>/healthz</code> and accept the certificate again. Then compare <code>BS_ORIGINS</code> with the address bar: <code>localhost</code> and <code>127.0.0.1</code> are two different origins. After a change, run <code>bash up.sh</code>.</dd>
+  <dd>Open <code>/healthz</code> and accept the certificate again. Then compare <code>BS_ORIGINS</code> with the address bar: <code>localhost</code> and <code>127.0.0.1</code> are two different origins. <code>docker compose logs</code> names the address that was refused. After a change, run <code>bash up.sh</code>.</dd>
   <dt>Laravel reports a certificate error</dt>
   <dd>Check the path in <code>BLOOD_CA</code>.</dd>
   <dt>Laravel gets a 401</dt>

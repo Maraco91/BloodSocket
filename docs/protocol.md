@@ -49,7 +49,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 | 422 | Invalid event name, channel name or number of channels or events |
 | 503 | Too busy; nothing was published |
 
-Each HTTPS connection serves one request, over TLS 1.2 or newer. WebSocket upgrades with an unknown app key or from an `Origin` that is not listed are closed without a response, and so is anything that breaks the HTTP rules or the limits on the body.
+Each HTTPS connection serves one request, over TLS 1.2 or newer. A WebSocket upgrade from an `Origin` that is not in `BS_ORIGINS` gets a 403, and the log names it, at most once a minute for each worker. Upgrades with an unknown app key are closed without a response, and so is anything that breaks the HTTP rules or the limits on the body.
 
 ## Try it by hand
 

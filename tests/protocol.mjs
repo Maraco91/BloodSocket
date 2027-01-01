@@ -1,19 +1,31 @@
 import WebSocket from 'ws'
 import {once} from 'node:events'
+import {connect} from 'node:tls'
 import {createHash,createHmac} from 'node:crypto'
 import {strict as assert} from 'node:assert'
 import {lab,until} from './helpers.mjs'
 const {cfg,node,close}=await lab()
 const clients=[]
 try{
- const {tls}=await node(4)
+ const {tls,log}=await node(4)
  const addr='127.0.0.1:'+tls
  const endpoint='wss://'+addr+'/app/'+cfg.key+'?protocol=7'
  const mac=s=>createHmac('sha256',cfg.secret).update(s).digest('hex')
- for(const [url,origin] of [[endpoint,'https://other.invalid'],[endpoint.replace(cfg.key,'wrong'),'https://demo.test']]){
-   const ws=new WebSocket(url,{origin})
-   await assert.rejects(once(ws,'open'))
+ await assert.rejects(once(new WebSocket(endpoint.replace(cfg.key,'wrong'),{origin:'https://demo.test'}),'open'))
+ const [,refused]=await once(new WebSocket(endpoint,{origin:'https://other.invalid'}),'unexpected-response')
+ refused.resume()
+ assert.equal(refused.statusCode,403)
+ await until(()=>log().includes('page refused: https://other.invalid is not in BS_ORIGINS\n'))
+ // One line a minute, whoever asks, and no way to write a line of one's own.
+ const single=await node(1)
+ for(const origin of ['https://a.invalid\nforged\u001b[2J','https://b.invalid','x'.repeat(4000)]){
+   const socket=connect({host:'127.0.0.1',port:single.tls})
+   socket.write(`GET /app/${cfg.key} HTTP/1.1\r\nHost: x\r\nOrigin: ${origin}\r\n\r\n`)
+   assert.match(String((await once(socket,'data'))[0]),/^HTTP\/1\.1 403 /)
+   socket.destroy()
  }
+ await single.stop()
+ assert.equal(single.log(),'page refused: https://a.invalid?forged?[2J is not in BS_ORIGINS\n')
  const open=async()=>{
    const ws=new WebSocket(endpoint,{origin:'https://demo.test'})
    clients.push(ws)

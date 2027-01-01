@@ -44,6 +44,23 @@ fn answer(mut p: Peer, status: u64) -> bool {
     p.closing = true
     true
 }
+// A page that is not in BS_ORIGINS. The log names it, at most once a minute. The
+// name comes from outside: a line break in it would let anybody forge a line.
+fn stranger(mut p: Peer, mut names: Book, origin: str) -> bool needs { Native, std.os.Libc } {
+    let now = Native.time()
+    if now >= names.told+60 {
+        names.told = now
+        let raw = std.bytes.of_str(origin)
+        let safe = std.bytes.Bytes.new()
+        for i in 0u64..raw.len() {
+            if i == 200 { break }
+            safe.push_byte(if raw[i] > 32 && raw[i] < 127 { raw[i] } else { 63u8 })
+        }
+        let shown = std.bytes.to_str(safe.view_of()) ?? ""
+        std.os.eprint("page refused: ${shown} is not in BS_ORIGINS\n") ?? ()
+    }
+    answer(mut p,403)
+}
 // A refused body is counted and thrown away, never collected. Answering only at
 // its end lets an honest client with a wrong secret read the 401.
 fn discard(mut p: Peer) -> bool {
@@ -53,7 +70,7 @@ fn discard(mut p: Peer) -> bool {
     answer(mut p,p.status)
 }
 
-fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native } {
+fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.os.Libc } {
     let pos = 0u64
     let n = p.rx.len()
     if !p.open {
@@ -86,7 +103,8 @@ fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native } {
         }
         let appkey = names.key
         let origin = header(h,"Origin")
-        if line[0] != "GET" || line[1].split("?")[0] != "/app/${appkey}" || (origin != "" && !names.origins.contains(origin)) { return false }
+        if line[0] != "GET" || line[1].split("?")[0] != "/app/${appkey}" { return false }
+        if origin != "" && !names.origins.contains(origin) { return stranger(mut p,mut names,origin) }
         let tokens = header(h,"Connection").split(",")
         let upgrade = false
         for i in 0u64..tokens.len() { if tokens[i].trim().eq_ignore_ascii_case("upgrade") { upgrade = true } }
@@ -177,7 +195,7 @@ const READS_PER_TURN: u64 = 1
 // The ring gets a share of time, since one message may serve 100 large channels.
 const RING_TURN_MS: u64 = 20
 
-fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slot: u64) -> bool needs { std.sys.Poll, Native } fails { std.sys.IoError } {
+fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slot: u64) -> bool needs { std.sys.Poll, std.os.Libc, Native } fails { std.sys.IoError } {
     let buf: [u8;16384] = [0u8;16384]
     let reads = 0u64
     loop {

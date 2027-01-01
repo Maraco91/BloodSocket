@@ -423,7 +423,7 @@ const tests={
       execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-days','1',
         '-subj','/CN=renewed','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-CA',ca,'-CAkey',caKey,
         '-keyout',dir+'/new.key','-out',dir+'/new.pem'],{stdio:'ignore'})
-      const {tls:port,stop}=await node(4,{BS_TLS_CERT:cert,BS_TLS_KEY:key})
+      const {tls:port,log,stop}=await node(4,{BS_TLS_CERT:cert,BS_TLS_KEY:key})
       // The names on the certificates that 32 new connections get, from all the workers.
       const served=async()=>[...new Set(await Promise.all(Array.from({length:32},async()=>{
         const {socket}=await raw(port),name=socket.getPeerCertificate().subject.CN
@@ -446,6 +446,7 @@ const tests={
       for(const c of members)assert.equal((await c.next()).event,'Ready')
       assert(members.every(c=>!c.closed),'a client was disconnected')
       await stop()
+      assert.deepEqual(log().match(/^(new )?certificate re\w+/gm),['new certificate refused','certificate renewed','new certificate refused'])
       return `new certificate in use after ${took.toFixed(1)} s, wrong files ignored, ${members.length} clients still connected`
     }finally{rmSync(dir,{recursive:true})}
   },
