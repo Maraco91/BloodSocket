@@ -6,7 +6,7 @@
 
 Real time for your app, with Laravel or any other backend.
 
-[Quick start](#quick-start) · [Laravel](laravel/README.md) · [Documentation](#documentation) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
+[Website](https://maraco91.github.io/BloodSocket/) · [Quick start](#quick-start) · [Laravel](laravel/README.md) · [Documentation](#documentation) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
 
 [![Tests](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml)
 
