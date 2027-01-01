@@ -3,9 +3,11 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
-// Last page of the shared 2 MiB file: Counters (io_uring.c), struct Fast, then one
-// progress counter per worker, each on its own cache line.
+// The ring (shared_ring.c) is at the start of the shared 2 MiB file, the counters of IP
+// addresses (addresses.c) before its last page. In the last page: Counters (io_uring.c),
+// struct Fast, then one progress counter per worker, each on its own cache line.
 enum { SHARED_BYTES = 2097152, STATS_AT = SHARED_BYTES - 4096, BEATS_AT = 3072 };
+enum { IP_ROWS = 3, IP_COLUMNS = 65536, IP_BYTES = IP_ROWS * IP_COLUMNS * 4, IP_AT = STATS_AT - IP_BYTES };
 
 struct Beat {
     _Alignas(64) _Atomic uint64_t value;

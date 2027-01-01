@@ -1,6 +1,8 @@
-// Shared by tls.c and io_uring.c: the counters of the TLS profile and a few calls.
+// Shared by tls.c, io_uring.c and addresses.c: the counters of the TLS profile and a few calls.
 #pragma once
 #include <stdint.h>
+
+enum { MAXFD = 300000 };
 
 struct Fast {
     uint64_t tx, rx, compact, submitted, fallback, direct, live, activated;
@@ -14,3 +16,6 @@ int bs_setting(const char *key, int fallback, int lo, int hi);
 int ur_init(void);
 int32_t ur_attach(int32_t fd);
 int32_t ur_detach(int32_t fd);
+int ip_init(void);
+int ip_enter(int fd);
+void ip_leave(int fd);

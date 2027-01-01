@@ -1,7 +1,7 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener certificate
+//   bash tests/run.sh stability atomic payload listener certificate address
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
@@ -11,7 +11,7 @@ import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} f
 import {execFileSync,spawn} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
 import {setDefaultResultOrder} from 'node:dns'
-import {tmpdir} from 'node:os'
+import {networkInterfaces,tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {strict as assert} from 'node:assert'
@@ -412,6 +412,28 @@ const tests={
     assert(who==='ughost'&&when>29&&when<38,`${who} left after ${when.toFixed(1)} s`)
     await stop()
     return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30`
+  },
+  // BS_PER_IP counts an address over all the workers, and gives a place back when a
+  // connection ends. This computer never counts: the app or a proxy may be on it.
+  async address(){
+    const host=Object.values(networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address
+    if(!host)return 'SKIPPED, no address besides this computer'
+    const {tls:port,log,stop}=await node(4,{BS_HOST:'0.0.0.0',BS_PER_IP:'20'})
+    const come=host=>new Promise(done=>{
+      const socket=tls({host,port,servername:'localhost',ca:readFileSync(process.env.BS_TLS_CERT)})
+      clients.push({ws:{terminate:()=>socket.destroy()}})
+      socket.on('error',()=>{}).on('close',()=>done()).on('secureConnect',()=>done(socket))
+    })
+    const enter=async n=>{const inside=[];for(let i=0;i<n;i++)inside.push(await come(host));return inside.filter(Boolean)}
+    const first=await enter(40)
+    assert.equal(first.length,20)
+    assert.equal((await Promise.all(Array.from({length:40},()=>come('127.0.0.1')))).filter(Boolean).length,40)
+    for(const socket of first.slice(0,7))socket.destroy()
+    await delay(300)
+    assert.equal((await enter(12)).length,7)
+    await stop()
+    assert(log().includes(`connection refused: ${host} already has 20, see BS_PER_IP\n`))
+    return '20 connections of 40 from one address, 7 places given back and taken again, no limit for this computer'
   },
   // A renewed certificate serves new connections without a restart, and nobody is
   // disconnected. Files that do not work, or not together, leave the old one in use.

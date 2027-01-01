@@ -108,7 +108,7 @@ The [benchmark page](benchmarks/README.md) has the method, what these numbers do
 - **Public channels must be listed** in `BS_PUBLIC`, by name or with a wildcard, such as `chat.*`.
 - **No replay.** Events sent while a client is offline are lost to it. There is no delivery confirmation.
 - **Restarts are visible.** Presence is rebuilt as clients come back.
-- **No rate limit per IP address.** `BS_PENDING` bounds the memory that unfinished connections can take, but many empty connections can still slow down new clients. Filter them in a firewall or load balancer.
+- **No limit on how fast an IP address connects.** `BS_PER_IP` limits how many connections it has, and `BS_PENDING` the memory that unfinished ones can take, but a flood of new connections can still slow down other clients. Filter it in a firewall or load balancer.
 - **Signed requests can be replayed** within their 300-second window. Add an id to events that must not be processed twice.
 - **Not tested:** real browsers over long sessions, a full login flow in Laravel, traffic from the internet, and the systemd unit with its complete sandbox on a real host.
 

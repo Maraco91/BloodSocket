@@ -1,0 +1,90 @@
+// The optional limit of connections from one IP address, BS_PER_IP, over all workers.
+#define _GNU_SOURCE
+#include "internal.h"
+#include "shared_memory.h"
+#include <arpa/inet.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <openssl/hmac.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <time.h>
+
+// An address adds one to a counter in every row. Its connections are the smallest of
+// its counters: too many only if others share all of them, which is very rare. A key
+// picks the counters, so nobody can aim at those of somebody else. No locks, and the
+// same memory for one address or a million.
+static _Atomic uint32_t (*rows)[IP_COLUMNS];
+static uint64_t marks[MAXFD]; // the counters of each connection, 0 when it has none
+static const char *secret;
+static int limit;
+
+int ip_init(void) {
+    limit = bs_setting("BS_PER_IP", 0, 0, MAXFD);
+    secret = getenv("BS_APP_SECRET");
+    if (!limit) return 1;
+    int shared = getenv("BS_RING_ID") != NULL;
+    rows = mmap(NULL, IP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED | (shared ? 0 : MAP_ANONYMOUS), shared ? 3 : -1,
+                shared ? IP_AT : 0);
+    return rows != MAP_FAILED;
+}
+
+// IPv4, or the first half of IPv6, which is what one customer gets. 0 for this computer:
+// the app that publishes may be here, or a proxy with all the clients behind it.
+static int address(int fd, unsigned char who[16], char text[INET6_ADDRSTRLEN]) {
+    struct sockaddr_storage s;
+    socklen_t n = sizeof s;
+    memset(who, 0, 16);
+    if (getpeername(fd, (struct sockaddr *)&s, &n)) return 0;
+    if (s.ss_family == AF_INET6) {
+        struct in6_addr *a = &((struct sockaddr_in6 *)&s)->sin6_addr;
+        inet_ntop(AF_INET6, a, text, INET6_ADDRSTRLEN);
+        if (IN6_IS_ADDR_LOOPBACK(a)) return 0;
+        if (!IN6_IS_ADDR_V4MAPPED(a)) {
+            memcpy(who, a, 8);
+            return 1;
+        }
+        memcpy(who + 12, (unsigned char *)a + 12, 4);
+    } else if (s.ss_family == AF_INET) {
+        struct in_addr *a = &((struct sockaddr_in *)&s)->sin_addr;
+        inet_ntop(AF_INET, a, text, INET6_ADDRSTRLEN);
+        memcpy(who + 12, a, 4);
+    } else
+        return 0;
+    return who[12] != 127;
+}
+
+static _Atomic uint32_t *counter(uint64_t mark, int row) { return &rows[row][(mark >> (16 * row)) % IP_COLUMNS]; }
+
+void ip_leave(int fd) {
+    for (int i = 0; marks[fd] && i < IP_ROWS; i++)
+        atomic_fetch_sub_explicit(counter(marks[fd], i), 1, memory_order_relaxed);
+    marks[fd] = 0;
+}
+
+// Before TLS, so that a refused connection costs almost nothing.
+int ip_enter(int fd) {
+    static time_t last;
+    unsigned char who[16], hash[EVP_MAX_MD_SIZE];
+    char text[INET6_ADDRSTRLEN];
+    unsigned size, fewest = UINT_MAX;
+    if (!limit || !address(fd, who, text)) return 1;
+    if (!HMAC(EVP_sha256(), secret, (int)strlen(secret), who, sizeof who, hash, &size)) return 0;
+    memcpy(&marks[fd], hash, sizeof marks[fd]);
+    marks[fd] |= 1ULL << 63;
+    for (int i = 0; i < IP_ROWS; i++) {
+        unsigned before = atomic_fetch_add_explicit(counter(marks[fd], i), 1, memory_order_relaxed);
+        if (before < fewest) fewest = before;
+    }
+    if (fewest < (unsigned)limit) return 1;
+    ip_leave(fd);
+    time_t now = time(NULL);
+    if (now - last >= 60) {
+        last = now;
+        fprintf(stderr, "connection refused: %s already has %d, see BS_PER_IP\n", text, limit);
+    }
+    return 0;
+}

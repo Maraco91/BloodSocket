@@ -19,7 +19,6 @@
 #include <signal.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#define MAXFD 300000
 
 // AES-GCM protects about 2^24.5 full records with one key (RFC 8446, 5.5) and
 // kTLS sockets never update theirs. Each one gets its own allowance between
@@ -143,7 +142,7 @@ int32_t bs_init(void) {
         return -1;
     }
     depth = ur_init();
-    if (depth <= 0) return -1;
+    if (depth <= 0 || !ip_init()) return -1;
     timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     struct itimerspec ts = {{1, 0}, {1, 0}};
     if (timer < 0 || timerfd_settime(timer, 0, &ts, NULL)) return -1;
@@ -161,13 +160,14 @@ int32_t bs_tick(void) {
 uint64_t bs_depth(void) { return depth; }
 
 int32_t bs_attach(int fd) {
-    if (fd < 0 || fd >= MAXFD || sessions[fd].done || sessions[fd].ssl) return 0;
+    if (fd < 0 || fd >= MAXFD || sessions[fd].done || sessions[fd].ssl || !ip_enter(fd)) return 0;
     int on = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 
     SSL *s = SSL_new(ctx);
     if (!s || SSL_set_fd(s, fd) != 1) {
         SSL_free(s);
+        ip_leave(fd);
         return 0;
     }
     SSL_set_accept_state(s);
@@ -261,6 +261,7 @@ static void notify_close(int fd) {
 
 int32_t bs_detach(int fd) {
     struct Session *p = &sessions[fd];
+    ip_leave(fd);
     if (p->done) {
         if (p->tx && !ur_detach(fd)) abort();
         fast->tx -= p->tx;

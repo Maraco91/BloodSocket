@@ -14,6 +14,7 @@ Everything is set through environment variables. These are the ones you normally
 | `BS_WORKERS` | `4` | Worker processes, 1 to 16. One per CPU is a good choice under heavy load, and what the benchmarks use |
 | `BS_NOFILE` | `300000` | File descriptors per worker, one per connection, capped by the hard limit |
 | `BS_PENDING` | `8192` | Connections still in handshake or request, for the whole group |
+| `BS_PER_IP` | `0` | Connections that one IP address may have at the same time, over all workers. `0` means no limit. An IPv6 network (/64) counts as one address, and this computer never counts. Offices and mobile networks share one address among many people, so stay high. Leave it off where the server does not see the real addresses: behind a proxy on another machine, with rootless Docker or with Docker Desktop |
 | `BS_SILENCE` | `90` | Seconds without a word from a client before it is disconnected and leaves its presence channels, 30 to 3600. The server sends a ping after two thirds of them. Raise it if clients often lose the network for longer |
 | `BS_WATCHDOG` | `5` | Seconds without progress before a stuck worker brings the group down. Minimum 2, or 0 to disable |
 

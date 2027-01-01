@@ -7,6 +7,7 @@
 - **Lost clients leave presence channels sooner**: after 90 seconds of silence instead of 300. The new setting `BS_SILENCE` changes it.
 - **Wildcards in `BS_PUBLIC`**: `chat.*` allows every public channel that begins with `chat.`.
 - **Encrypted channels**: `private-encrypted-*` channels work, with Echo's `encryptedPrivate()`. The server cannot read their data. See the [Laravel guide](laravel/README.md#encrypted-channels).
+- **A limit of connections per IP address**: `BS_PER_IP`, off by default.
 
 ## 0.1.1, 2027-01-01
 

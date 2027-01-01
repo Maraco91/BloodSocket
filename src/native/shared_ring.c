@@ -34,7 +34,7 @@ typedef struct {
 } Shared;
 
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2, "atomic support");
-_Static_assert(sizeof(Shared) <= STATS_AT, "file size");
+_Static_assert(sizeof(Shared) <= IP_AT, "file size");
 static Shared *q;
 static int me, count, signals[MAX_WORKERS];
 static struct Beat alone, *beat = &alone;
