@@ -56,6 +56,7 @@ Route::post('/emit', static function () {
         ['channel' => 'news', 'name' => 'Alert', 'data' => ['seq' => 2]],
         ['channel' => 'private-orders.7', 'name' => 'Alert', 'data' => ['seq' => 3]],
     ]);
+    Broadcast::connection()->broadcast(['private-encrypted-orders.7'], 'Secret', ['pin' => 'swordfish']);
     return ['laravel' => app()->version(), 'pusher' => \Composer\InstalledVersions::getPrettyVersion('pusher/pusher-php-server')];
 });
 $response = $kernel->handle($request);

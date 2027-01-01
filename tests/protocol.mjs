@@ -45,6 +45,11 @@ try{
    b.send('pusher:subscribe',{channel,auth:cfg.key+':'+mac(a.id+':'+channel)})
    assert.equal((await b.next()).event,'pusher:error')
  }
+ // An encrypted channel needs the same signature as a private one, and has no whispers.
+ b.send('pusher:subscribe',{channel:'private-encrypted-demo',auth:cfg.key+':'+mac(b.id+':private-encrypted-demo')})
+ assert.equal((await b.next()).event,'pusher_internal:subscription_succeeded')
+ b.ws.send(JSON.stringify({event:'client-typing',channel:'private-encrypted-demo',data:{}}))
+ assert.equal((await b.next()).event,'pusher:error')
  // BS_PUBLIC takes names and beginnings of names, and never opens a private channel.
  const wide=await node(1,{BS_PUBLIC:'news,chat.*,private-*,presence-*'}),guest=await open(wide.tls)
  for(const [channel,event] of [['news','pusher_internal:subscription_succeeded'],['chat.42','pusher_internal:subscription_succeeded'],

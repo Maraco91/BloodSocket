@@ -6,6 +6,7 @@
 - **A page that is missing from `BS_ORIGINS` is easy to find**: it gets a 403 instead of a closed connection, and the log says which address was refused.
 - **Lost clients leave presence channels sooner**: after 90 seconds of silence instead of 300. The new setting `BS_SILENCE` changes it.
 - **Wildcards in `BS_PUBLIC`**: `chat.*` allows every public channel that begins with `chat.`.
+- **Encrypted channels**: `private-encrypted-*` channels work, with Echo's `encryptedPrivate()`. The server cannot read their data. See the [Laravel guide](laravel/README.md#encrypted-channels).
 
 ## 0.1.1, 2027-01-01
 

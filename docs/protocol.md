@@ -13,7 +13,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 | Excluding the sender (`toOthers()`) | Yes | Through `socket_id` |
 | `POST /apps/{id}/events` | Yes | Up to 100 channels per event |
 | `POST /apps/{id}/batch_events` | Yes | Up to 10 events, one channel each |
-| Encrypted channels (`private-encrypted-*`) | No | Subscriptions are refused |
+| Encrypted channels (`private-encrypted-*`) | Yes | The key stays in your app, and the server cannot read the data. No whispers. The limit on event data applies after encryption, which makes the data about a third larger. See [the Laravel guide](../laravel/README.md#encrypted-channels) |
 | Cache channels, user authentication, webhooks | No | |
 | Channel and user queries over HTTP | No | |
 | HTTP fallback transports, compression | No | WebSocket over TLS only |

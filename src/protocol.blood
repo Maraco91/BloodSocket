@@ -8,7 +8,7 @@ fn wire(name: str, ch: str, data: str) -> str {
     "{\"event\":${a},\"channel\":${c},\"data\":${d}}"
 }
 fn valid_channel(ch: str) -> bool {
-    if ch.len == 0 || ch.len > 164 || ch.starts_with("private-encrypted-") { return false }
+    if ch.len == 0 || ch.len > 164 { return false }
     let sub = "SUB ${ch}"
     topic_end(sub) == sub.len
 }
@@ -153,7 +153,9 @@ fn handle(mut p: Peer, mut b: Book, slot: u64, data: [u8]) needs { Native } fail
     let sid = p.sid
     if action.starts_with("client-") {
         let ch = doc.field("channel")?.as_str()?
-        if !valid_event(action) || !subscribed(p,b,ch,true) || !(ch.starts_with("private-") || ch.starts_with("presence-")) { deny(mut p); return }
+        // Whispers are not encrypted, so they have no place in an encrypted channel.
+        let private = ch.starts_with("private-") && !ch.starts_with("private-encrypted-")
+        if !valid_event(action) || !subscribed(p,b,ch,true) || !(private || ch.starts_with("presence-")) { deny(mut p); return }
         let now = Native.time()
         if now != p.second { p.second = now; p.whispers = 0 }
         let body = std.bytes.to_str(info.raw()?) ?? ""
@@ -207,7 +209,8 @@ test "public channels" {
 }
 test "channel and event gates" {
     assert valid_channel("orders.7")
-    assert !valid_channel("private-encrypted-demo")
+    assert valid_channel("private-encrypted-demo")
+    assert !valid_channel("a b")
     assert !valid_event("pusher:subscribe")
     assert !valid_event("pusher_internal:member_added")
     assert !valid_event("a\nb")

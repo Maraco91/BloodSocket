@@ -97,6 +97,14 @@ event(new \App\Events\OrderReady(7, 271));
 
 From a controller, `broadcast(new \App\Events\OrderReady(7, 271))->toOthers();` skips the socket that made the request. Other tabs of the same user still receive it. Echo adds the `X-Socket-ID` header to Axios requests; with `fetch`, set it yourself from `echo.socketId()`.
 
+## Encrypted channels
+
+They are optional. Laravel encrypts the data of the event and the browser decrypts it, so not even the server of BloodSocket can read it. Names of channels and events stay readable.
+
+1. Make a key with `openssl rand -base64 32` and put it in the `.env` of the app, as `BLOOD_ENCRYPTION_KEY`. An app that was installed before 0.2.0 also needs the `encryption_master_key_base64` line of [`config/bloodsocket.php`](stubs/config/bloodsocket.php).
+2. In `resources/js/bloodsocket/client.mjs`, import Pusher from `pusher-js/with-encryption` instead of `pusher-js`.
+3. In the event, return `new EncryptedPrivateChannel('orders.7')` from `broadcastOn()`. In the page, use `echo.encryptedPrivate('orders.7')`. The rule in `routes/channels.php` is the same as for the private channel `orders.7`.
+
 ## Behaviour to know about
 
 - **Full rooms.** A presence channel holds up to 100 users and 512 sockets. Whoever finds it full gets `pusher:subscription_error` with type `LimitReached`, which Echo passes to `.error()`. The connection and its other channels stay up. Pusher JS retries that subscription only after a reconnection.
@@ -109,6 +117,6 @@ The full list of limits and missing Pusher features is in [protocol support](../
 
 ## What has been tested
 
-`npm run test:laravel` runs a real Laravel app with these templates: channel authorization, presence, whispers, `toOthers()`, multi-channel events and batches. It uses test identities and runs Echo in Node.js. A real login session, a Vite build and a browser are not covered, so check those in your own app.
+`npm run test:laravel` runs a real Laravel app with these templates: channel authorization, presence, whispers, `toOthers()`, multi-channel events, batches and encrypted channels. It uses test identities and runs Echo in Node.js. A real login session, a Vite build and a browser are not covered, so check those in your own app.
 
 Reference: [Laravel broadcasting](https://laravel.com/docs/12.x/broadcasting), [Pusher protocol](https://pusher.com/docs/channels/library_auth_reference/pusher-websockets-protocol/), [Pusher HTTP API](https://pusher.com/docs/channels/library_auth_reference/rest-api/).
