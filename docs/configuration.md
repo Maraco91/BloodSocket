@@ -8,7 +8,7 @@ Everything is set through environment variables. These are the ones you normally
 | `BS_APP_ID`, `BS_APP_KEY` | required | App identifiers, as in Pusher. The key is public |
 | `BS_APP_SECRET` | required | Signing secret, at least 32 bytes |
 | `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces, as in `https://shop.example.org`. The log names the ones that are refused. Clients that send no `Origin` header are accepted |
-| `BS_PUBLIC` | none | Public channels that anyone with the key may join, comma separated |
+| `BS_PUBLIC` | none | Public channels that anyone with the key may join, comma separated. A `*` at the end stands for any ending: `chat.*` allows `chat.42`. It never opens private or presence channels |
 | `BS_HOST` | `127.0.0.1` | IP address to listen on. The Docker image uses `0.0.0.0` |
 | `BS_PORT` | `8443` | Port for both HTTPS and WSS. With Docker, change `BS_LISTEN` instead |
 | `BS_WORKERS` | `4` | Worker processes, 1 to 16. One per CPU is a good choice under heavy load, and what the benchmarks use |

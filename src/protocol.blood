@@ -124,6 +124,15 @@ fn post(b: Book, path: str, body: [u8]) -> u64 needs { Native } fails { std.json
     let done = Native.publish_all(packet.data.view_of(),packet.ends.view_of())
     if done == 1 { 200 } else if done == 0 { 503 } else { 413 }
 }
+// Whether BS_PUBLIC has this name, or the start of it: chat.* is every name that
+// begins with "chat.". Private and presence channels never get here.
+fn listed(b: Book, ch: str) -> bool {
+    for i in 0u64..b.public_names.len() {
+        let name = b.public_names[i]
+        if name == ch || (name.ends_with("*") && ch.starts_with(name[0..name.len-1])) { return true }
+    }
+    false
+}
 fn deny(mut p: Peer) {
     reply(mut p,"{\"event\":\"pusher:error\",\"data\":{\"code\":4009,\"message\":\"denied\"}}")
 }
@@ -173,7 +182,7 @@ fn handle(mut p: Peer, mut b: Book, slot: u64, data: [u8]) needs { Native } fail
             if b.pending.len() >= 4096 { deny(mut p); return }
             announce(mut b,"ADD ${ch} ${sid} ${raw}")
         }
-    } else if !b.public_names.contains(ch) { deny(mut p); return }
+    } else if !listed(b,ch) { deny(mut p); return }
     join(mut b,mut p,slot,ch)
     if !presence { reply(mut p,wire("pusher_internal:subscription_succeeded",ch,"{}")) }
 }
@@ -182,6 +191,19 @@ test "query values" {
     assert value("a=1&body_md5=ff&b=2","body_md5") == "ff"
     assert value("a=1&b=2","body_md5") == ""
     assert value("body_md5&a=1","body_md5") == ""
+}
+test "public channels" {
+    let b = Book {}
+    assert !listed(b,"news")
+    b.public_names.push("news")
+    b.public_names.push("chat.*")
+    assert listed(b,"news")
+    assert listed(b,"chat.42")
+    assert !listed(b,"newsletter")
+    assert !listed(b,"chat")
+    assert !listed(b,"my-chat.42")
+    b.public_names.push("*")
+    assert listed(b,"anything")
 }
 test "channel and event gates" {
     assert valid_channel("orders.7")

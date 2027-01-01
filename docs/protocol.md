@@ -6,7 +6,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 
 | Feature | Supported | Notes |
 |---|---|---|
-| Public channels | Yes | Only those listed in `BS_PUBLIC` |
+| Public channels | Yes | Only those listed in `BS_PUBLIC`, by name or with a wildcard such as `chat.*` |
 | Private channels | Yes | Standard Pusher signatures |
 | Presence channels | Yes | Up to 100 users and 512 sockets per channel |
 | Client events (whispers) | Yes | Private and presence channels, 10 per second per socket |
