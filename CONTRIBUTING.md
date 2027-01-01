@@ -78,4 +78,4 @@ trailer/      the film, written in Blood too
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0 a minor version may break something, and the [changelog](CHANGELOG.md) says what.
 
-The number is in `package.blood`, `package.json`, `package-lock.json` and `src/native/launcher.c`. The maintainer updates it with the changelog, rebuilds `bin/`, and tags the merged commit with it, for example `v0.1.0`.
+The number is in `package.blood`, `package.json`, `package-lock.json`, `compose.yaml` and `src/native/launcher.c`. The maintainer updates it with the changelog, rebuilds `bin/`, and tags the merged commit with it, for example `v0.1.0`.

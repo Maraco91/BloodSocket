@@ -57,7 +57,7 @@ cp reverb.php laravel/config/reverb.php
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=bench.test \
   -addext subjectAltName=DNS:bench.test -keyout key.pem -out cert.pem 2>/dev/null
 cat > versions.json <<VERSIONS
-{"bloodsocket": "0.1.0", "sockudo": "$sockudo", "reverb": "$reverb", "uwebsockets": "$uws", "socketio": "$socketio",
+{"bloodsocket": "0.2.0", "sockudo": "$sockudo", "reverb": "$reverb", "uwebsockets": "$uws", "socketio": "$socketio",
  "laravel": "$(php laravel/artisan --version | grep -o '[0-9.]*$')", "php": "$(php -r 'echo PHP_VERSION;')", "ev": "$ev", "node": "$node",
  "redis": "$(redis-server --version | grep -o 'v=[0-9.]*' | cut -c3-)", "openssl": "$(openssl version | cut -d' ' -f2)"}
 VERSIONS

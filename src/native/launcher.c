@@ -96,7 +96,7 @@ int main(void) {
     for (int i = 0; i <= n; i++) close(fds[i]);
     int left = launched;
     if (launched == n) {
-        puts("STARTED BloodSocket 0.1.1");
+        puts("STARTED BloodSocket 0.2.0");
         fflush(stdout);
         uint64_t seen[16] = {0};
         int still[16] = {0}; // polls without progress, not clock time: a paused VM adds none
