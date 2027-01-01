@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Built with Blood 0.0.30**: the server program goes from 626 to 445 KB. Speed and memory stay the same.
+
 ## 0.1.0, 2027-01-01
 
 First version.
