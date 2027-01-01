@@ -26,7 +26,7 @@ If the new files cannot be used, for example because the key belongs to another 
 
 With the `tls` module of Linux, a connection takes about 9 KiB of the machine's memory instead of 26. Without it BloodSocket works the same and uses more memory.
 
-**Update the kernel before you load it.** [CVE-2026-145930](https://www.openwall.com/lists/oss-security/2026/12/16/3), published in December 2026, lets any local user become root through this module, also from inside a container. The fix is in Linux 6.1.195, 6.6.165, 6.12.122, 6.18.68 and 7.3.9, and in Debian 13 from 6.12.122-1. Ubuntu 22.04 and 24.04 [did not have it yet](https://ubuntu.com/security/CVE-2026-145930) on 27 December 2026. Some providers block the module for this reason: leave the block in place until the running kernel has the fix.
+**Update the kernel before you load it.** [CVE-2026-145930](https://www.openwall.com/lists/oss-security/2026/12/16/3), published in December 2026, lets any local user become root through this module, also from inside a container. The fix is in Linux 6.1.195, 6.6.165, 6.12.122, 6.18.68 and 7.3.9, and in Debian 13 from 6.12.122-1. Ubuntu 22.04, 24.04 and 26.04 [did not have it yet](https://ubuntu.com/security/CVE-2026-145930) on 1 January 2027. Some providers block the module for this reason: leave the block in place until the running kernel has the fix.
 
 Compare `uname -r` with your distribution's notice, then:
 

@@ -6,9 +6,12 @@
 
 Real time for your app, with Laravel or any other backend.
 
-[Website](https://maraco91.github.io/BloodSocket/) · [Quick start](#quick-start) · [Laravel](laravel/README.md) · [Documentation](#documentation) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
+[Website](https://bloodsocket.io/) · [Quick start](#quick-start) · [Laravel](laravel/README.md) · [Documentation](#documentation) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
 
-[![Tests](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Maraco91/BloodSocket/tests.yml?branch=main&label=tests)](https://github.com/Maraco91/BloodSocket/actions/workflows/tests.yml)
+[![Latest release](https://img.shields.io/github/v/release/Maraco91/BloodSocket?label=release&color=dc1f3a)](https://github.com/Maraco91/BloodSocket/releases/latest)
+[![Version of Blood](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FMaraco91%2FBloodSocket%2Fmain%2F.github%2Fworkflows%2Ftests.yml&search=blood-(%5B0-9.%5D%2B)-linux&replace=%241&label=Blood&color=dc1f3a)](https://github.com/anomalyco/blood)
+[![MIT license](https://img.shields.io/github/license/Maraco91/BloodSocket?label=license&color=dc1f3a)](LICENSE)
 
 <a href="trailer/README.md"><picture><source srcset="trailer/preview.avif" type="image/avif"><img src="trailer/poster.jpg" width="800" alt="The trailer: a drop of blood falls, five glasses fill with the memory that each server takes, and one message turns a crowd of 100,000 people red in 0.35 seconds."></picture></a>
 
@@ -92,8 +95,8 @@ The [benchmark page](benchmarks/README.md) has the method, what these numbers do
 
 | Page | What you find |
 |---|---|
-| [Laravel guide](laravel/README.md) | Connect an app, private and presence channels |
-| [Going online](docs/deployment.md) | Real certificate, Docker, systemd, what happens when it fails |
+| [Laravel guide](laravel/README.md) | Connect an app, private, presence and encrypted channels |
+| [Going online](docs/deployment.md) | Real certificate and its renewal, Docker, systemd, metrics, what happens when it fails |
 | [Configuration](docs/configuration.md) | Every setting |
 | [Protocol support](docs/protocol.md) | Supported features, limits, status codes |
 | [How it works](docs/architecture.md) | The design, why some of it is C, the compact profile |
@@ -107,7 +110,7 @@ The [benchmark page](benchmarks/README.md) has the method, what these numbers do
 - **Linux on x86-64 only.**
 - **Public channels must be listed** in `BS_PUBLIC`, by name or with a wildcard, such as `chat.*`.
 - **No replay.** Events sent while a client is offline are lost to it. There is no delivery confirmation.
-- **Restarts are visible.** Presence is rebuilt as clients come back.
+- **Restarts are visible.** Clients are disconnected and come back by themselves, and presence is rebuilt as they do. Events that were already accepted are delivered first, but a crash can lose them.
 - **No limit on how fast an IP address connects.** `BS_PER_IP` limits how many connections it has, and `BS_PENDING` the memory that unfinished ones can take, but a flood of new connections can still slow down other clients. Filter it in a firewall or load balancer.
 - **Signed requests can be replayed** within their 300-second window. Add an id to events that must not be processed twice.
 - **Not tested:** real browsers over long sessions, a full login flow in Laravel, traffic from the internet, and the systemd unit with its complete sandbox on a real host.
