@@ -4,7 +4,7 @@ Everything is set through environment variables. These are the ones you normally
 
 | Variable | Default | Description |
 |---|---|---|
-| `BS_TLS_CERT`, `BS_TLS_KEY` | required | PEM certificate chain and private key. Restart after a renewal |
+| `BS_TLS_CERT`, `BS_TLS_KEY` | required | PEM certificate chain and private key. [Renewed files](deployment.md#renewing-the-certificate) need no restart |
 | `BS_APP_ID`, `BS_APP_KEY` | required | App identifiers, as in Pusher. The key is public |
 | `BS_APP_SECRET` | required | Signing secret, at least 32 bytes |
 | `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces. Clients that send no `Origin` header are accepted |

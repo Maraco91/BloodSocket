@@ -1,13 +1,13 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener
+//   bash tests/run.sh stability atomic payload listener certificate
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
 import {request} from 'node:https'
 import {once} from 'node:events'
-import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {execFileSync,spawn} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
 import {setDefaultResultOrder} from 'node:dns'
@@ -411,6 +411,42 @@ const tests={
       assert(dead.socket.destroyed,'a dead client is still connected')
       await stop()
       return `${n} events in a row to a client that only listens, over 480 s of the server's clock, and a dead one dropped`
+    }finally{rmSync(dir,{recursive:true})}
+  },
+  // A renewed certificate serves new connections without a restart, and nobody is
+  // disconnected. Files that do not work, or not together, leave the old one in use.
+  async certificate(){
+    const dir=mkdtempSync(tmpdir()+'/bloodsocket-'),cert=dir+'/cert.pem',key=dir+'/key.pem'
+    const {BS_TLS_CERT:ca,BS_TLS_KEY:caKey}=process.env
+    try{
+      copyFileSync(ca,cert);copyFileSync(caKey,key)
+      execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-days','1',
+        '-subj','/CN=renewed','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-CA',ca,'-CAkey',caKey,
+        '-keyout',dir+'/new.key','-out',dir+'/new.pem'],{stdio:'ignore'})
+      const {tls:port,stop}=await node(4,{BS_TLS_CERT:cert,BS_TLS_KEY:key})
+      // The names on the certificates that 32 new connections get, from all the workers.
+      const served=async()=>[...new Set(await Promise.all(Array.from({length:32},async()=>{
+        const {socket}=await raw(port),name=socket.getPeerCertificate().subject.CN
+        socket.destroy()
+        return name
+      })))].sort().join()
+      const members=await Promise.all(Array.from({length:12},()=>open(port)))
+      for(const c of members){c.join('private-orders.7');assert.equal(await answer(c),'pusher_internal:subscription_succeeded')}
+      copyFileSync(dir+'/new.pem',cert)
+      await delay(4000)
+      assert.equal(await served(),'localhost','after the certificate without its key')
+      copyFileSync(dir+'/new.key',key)
+      const start=performance.now()
+      while(await served()!=='renewed'){assert(performance.now()-start<10000,'still the old certificate after 10 s');await delay(100)}
+      const took=(performance.now()-start)/1000
+      writeFileSync(cert,'not a certificate');rmSync(key)
+      await delay(4000)
+      assert.equal(await served(),'renewed','after files that do not work')
+      assert.equal(await post(port,'Ready','private-orders.7','{"id":1}'),200)
+      for(const c of members)assert.equal((await c.next()).event,'Ready')
+      assert(members.every(c=>!c.closed),'a client was disconnected')
+      await stop()
+      return `new certificate in use after ${took.toFixed(1)} s, wrong files ignored, ${members.length} clients still connected`
     }finally{rmSync(dir,{recursive:true})}
   },
   // A publication reaches all its channels or none. One worker is paused while

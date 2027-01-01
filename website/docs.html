@@ -187,7 +187,7 @@ echo.<i class="f">channel</i>(<i class="s">'news'</i>).<i class="f">listen</i>(<
 <section id="online">
  <h2>Go online</h2>
  <ul>
-  <li><strong>Certificate.</strong> Put a real one for your domain in <code>certs</code>, with the same two file names. When you renew it, run <code>docker compose restart</code>.</li>
+  <li><strong>Certificate.</strong> Put a real one for your domain in <code>certs</code>, with the same two file names. When you renew it, put the new files in their place: there is nothing to restart.</li>
   <li><strong>Server.</strong> In its <code>.env</code>, set <code>BS_ORIGINS</code> to your site, for example <code>https://shop.example.org</code>, and <code>BS_LISTEN=8443</code>. Then run <code>bash up.sh</code>.</li>
   <li><strong>Laravel.</strong> Paste the new lines it prints, remove <code>BLOOD_CA</code>, and build the app again.</li>
   <li><strong>Firewall.</strong> Open port 8443 and limit connections per IP address there: BloodSocket doesn’t do it.</li>

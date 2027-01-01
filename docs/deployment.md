@@ -4,11 +4,17 @@ BloodSocket needs a certificate that browsers trust, a port that they can reach,
 
 ## With Docker
 
-Put your own `fullchain.pem` and `privkey.pem` in `certs/`, readable by the user in `BS_USER`. In `.env`, set `BS_LISTEN=8443` and put your site in `BS_ORIGINS`, then run `bash up.sh`. With Certbot, copy the files with `cp -L`, because the ones in `live/` are symbolic links. After each renewal, copy them again and run `docker compose restart`.
+Put your own `fullchain.pem` and `privkey.pem` in `certs/`, readable by the user in `BS_USER`. In `.env`, set `BS_LISTEN=8443` and put your site in `BS_ORIGINS`, then run `bash up.sh`. With Certbot, copy the files with `cp -L`, because the ones in `live/` are symbolic links. After each renewal, copy them again.
 
 Then, in your Laravel app, paste the new lines that `up.sh` prints, remove `BLOOD_CA` and build the assets again.
 
 The container in `compose.yaml` is read-only, has no capabilities and runs as an unprivileged user. If a worker dies the container exits and the restart policy brings it back.
+
+## Renewing the certificate
+
+Put the new files in place of the old ones. Within a few seconds new connections get the new certificate, and the clients that are already connected stay connected. The log says `certificate renewed`.
+
+If the new files cannot be used, for example because the key belongs to another certificate, the old one stays in use and the log says why.
 
 ## Kernel TLS
 
@@ -45,12 +51,15 @@ Without `BS_HOST` it answers this computer only. Every setting is in [configurat
 sudo useradd --system --shell /usr/sbin/nologin bloodsocket
 sudo install -d /opt/bloodsocket/bin
 sudo install bin/bloodsocket bin/launcher bin/start.sh /opt/bloodsocket/bin/
-sudo install -d -m 0700 /etc/bloodsocket
-sudo install -m 0600 fullchain.pem privkey.pem env /etc/bloodsocket/
+sudo install -d -m 0750 -g bloodsocket /etc/bloodsocket
+sudo install -m 0600 env /etc/bloodsocket/
+sudo install -m 0640 -g bloodsocket fullchain.pem privkey.pem /etc/bloodsocket/
 sudo install -m 0644 deploy/bloodsocket.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now bloodsocket
 ```
+
+After a renewal, run the line with the two `.pem` files again. There is nothing to restart.
 
 ## Watching it
 
