@@ -15,4 +15,4 @@ Then open <http://localhost:4000>. It needs Linux or WSL and Node.js 22. The pag
 | `server.mjs` | Serves the two pages and signs visitors into the room. No dependencies |
 | `start.sh` | Starts BloodSocket and `server.mjs` with a temporary certificate and secret |
 
-The two pages are online at <https://maraco91.github.io/BloodSocket/>. GitHub Pages publishes them again at every change on `main`, without the live part: that one needs a server of its own, and `server.mjs` explains its settings in the first lines.
+The two pages are online at <https://bloodsocket.io/>. GitHub Pages publishes them again at every change on `main`, without the live part: that one needs a server of its own, and `server.mjs` explains its settings in the first lines.
