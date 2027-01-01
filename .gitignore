@@ -1,0 +1,5 @@
+# Dependencies of the tests and benchmarks
+node_modules/
+# Made by up.sh
+certs/
+.env

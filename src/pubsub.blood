@@ -1,0 +1,290 @@
+/// Who listens to which channel, and the delivery of an event to all of them.
+namespace bloodsocket
+
+@derive(Copy)
+struct Member { channel: u64, index: u64, active: bool = true }
+
+// A connection that has not finished its request yet. Stale once the slot is
+// empty, open, or taken by a later connection.
+@derive(Copy)
+struct Arrival { slot: u64, at: u64 }
+
+struct Topic {
+    name: str
+    members: Vec<u32> = Vec.new()
+    holes: Vec<u64> = Vec.new()
+}
+
+struct Book {
+    key: str = ""
+    app: str = ""
+    origins: Vec<str> = Vec.new()
+    public_names: Vec<str> = Vec.new()
+    rooms: Vec<Room> = Vec.new()
+    pending: std.VecDeque<str> = std.VecDeque.new<str>()
+    frame: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8206)
+    ids: Map<str,u64> = Map.new<str,u64>()
+    topics: Vec<Topic> = Vec.new()
+    vacant: Vec<u64> = Vec.new()
+    waiting: u64 = 0
+    room: u64 = 0
+    arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
+}
+
+fn join(mut b: Book, mut p: Peer, slot: u64, name: str) {
+    let id = match b.ids.get_cloned_str(name) {
+        .Some(found) => found,
+        .None => {
+            let at = b.vacant.pop() ?? b.topics.len()
+            let t = Topic { name: name.clone() }
+            if at == b.topics.len() { b.topics.push(move t) } else { b.topics[at] = move t }
+            b.ids.insert(name.clone(),at)
+            at
+        },
+    }
+    for i in 0u64..p.topics.len() { if p.topics[i].channel == id { return } }
+    let off = b.topics[id].holes.pop() ?? b.topics[id].members.len()
+    if off == b.topics[id].members.len() { b.topics[id].members.push(slot.to_u32()) }
+    else { b.topics[id].members[off] = slot.to_u32() }
+    p.topics.push(Member { channel: id, index: off, active: !name.starts_with("presence-") })
+}
+
+fn unlink(mut b: Book, m: Member) {
+    let id = m.channel
+    b.topics[id].members[m.index] = 0
+    b.topics[id].holes.push(m.index)
+    if b.topics[id].holes.len() == b.topics[id].members.len() {
+        let _ = b.ids.remove(b.topics[id].name)
+        b.topics[id] = Topic { name: "" }
+        b.vacant.push(id)
+    }
+}
+
+fn leave(mut b: Book, mut p: Peer, name: str) {
+    let .Some(id) = b.ids.get_cloned_str(name) else { return }
+    for i in 0u64..p.topics.len() {
+        if p.topics[i].channel == id {
+            let m = p.topics[i]
+            let _ = p.topics.swap_remove(i) ?? m
+            unlink(mut b,m)
+            return
+        }
+    }
+}
+
+fn detach(mut b: Book, mut p: Peer) {
+    for i in 0u64..p.topics.len() { unlink(mut b,p.topics[i]) }
+    p.topics.clear()
+}
+fn topic_end(data: [u8]) -> u64 {
+    let i = 4u64
+    while i < data.len && data[i] != 32 {
+        let c = data[i]
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 46 || c == 64 || c == 44 || c == 59 || c == 61) { return 0 }
+        i += 1
+    }
+    if i == 4 || i > 168 { 0 } else { i }
+}
+
+
+fn reply(mut p: Peer, text: str) {
+    ws_encode_frame_into(mut p.tx,true,1,text,.None)
+}
+
+fn subscribed(p: Peer, b: Book, name: str, active: bool) -> bool {
+    let .Some(id) = b.ids.get_cloned_str(name) else { return false }
+    for i in 0u64..p.topics.len() {
+        if p.topics[i].channel == id && (!active || p.topics[i].active) { return true }
+    }
+    false
+}
+
+fn watch_writes(mut poll: std.sys.Poller, slot: u64) -> bool needs { std.sys.Poll } {
+    try {
+        std.sys.Poll.modify(mut poll,slot.to_i32(),std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
+        true
+    } catch { _ => false }
+}
+
+fn queue_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) -> bool needs { Native, std.sys.Poll } {
+    if p.closing { return true }
+    if !push_frame(mut p,slot,packet,mut poll) { return false }
+    if Native.worn(slot.to_i32()) != 1 { return true }
+    // This connection has used up its TLS key. The frame above still goes out,
+    // then code 4200 (0x1068) asks Pusher JS to reconnect at once.
+    ws_encode_frame_into(mut p.tx,true,8,b"\x10hrenew connection",.None)
+    p.closing = true
+    watch_writes(mut poll,slot)
+}
+
+fn push_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) -> bool needs { Native, std.sys.Poll } {
+    if p.tx.len() == 0 {
+        let n = Native.fallback(slot.to_i32(),packet)
+        if n < 0 { return false }
+        if n.to_u64() == packet.len { return true }
+        p.retry = packet.len - n.to_u64()
+        p.tx.push_bytes(packet[n.to_u64()..packet.len])
+        return watch_writes(mut poll,slot)
+    }
+    if p.tx.len()+packet.len > 131072 { return false }
+    p.tx.push_bytes(packet)
+    true
+}
+
+// A CQE belongs to one fd, even if the kernel completes sends out of order.
+// No detach, descriptor reuse or frame mutation until every send is drained.
+fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut dead: Vec<u64>) needs { std.sys.Poll } {
+    for k in 0u64..n {
+        let i = status[k*2].to_u64()
+        let sent = status[k*2+1]
+        if sent < 0 { dead.push(i); continue }
+        peers[i].tx.push_bytes(packet[sent.to_u64()..packet.len])
+        peers[i].retry = peers[i].tx.len()
+        if !watch_writes(mut poll,i) { dead.push(i) }
+    }
+}
+
+fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, except: str, message: str, target: str) needs { Native, std.sys.Poll, std.sys.Net } {
+    let .Some(id) = b.ids.get_cloned_str(name) else { return }
+    b.frame.clear()
+    ws_encode_frame_into(mut b.frame,true,1,message,.None)
+    let dead: Vec<u64> = Vec.new()
+    let presence = name.starts_with("presence-")
+    let depth = Native.depth()
+    let fds: [u32;256] = [0u32;256]
+    let status: [i32;4096] = [0i32;4096]
+    let used = 0u64
+    let batched = b.frame.len() <= 16384
+    if batched { assert Native.begin(b.frame.view_of()) == 1 }
+    for pos in 0u64..b.topics[id].members.len() {
+        let i = b.topics[id].members[pos].to_u64()
+        if i == 0 || peers[i].sid == except { continue }
+        if target != "" {
+            if peers[i].sid != target { continue }
+            for j in 0u64..peers[i].topics.len() {
+                if peers[i].topics[j].channel == id { peers[i].topics[j].active = true }
+            }
+        } else if presence && !subscribed(peers[i],b,name,true) { continue }
+        if batched && !peers[i].closing && peers[i].tx.len() == 0 && Native.eligible(i.to_i32()) == 1 {
+            fds[used] = i.to_u32()
+            used += 1
+            if used == depth {
+                let bad = Native.batch(fds[0..used],mut status)
+                if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+                used = 0
+            }
+        } else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { dead.push(i) }
+    }
+    if used > 0 {
+        let bad = Native.batch(fds[0..used],mut status)
+        if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+    }
+    if batched {
+        let bad = Native.finish(mut status)
+        if bad > 0 { recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+    }
+    for j in 0u64..dead.len() { drop_peer(mut peers[dead[j]],mut b,dead[j],mut poll) }
+}
+
+// Presence changes wait here while the ring is busy. One queue for ADD and DEL:
+// a leave can never overtake the join before it.
+fn announce(mut b: Book, move msg: str) needs { Native } {
+    if b.pending.len() == 0 && Native.publish(msg) == 1 { return }
+    b.pending.push_back(move msg)
+}
+fn flush(mut b: Book) needs { Native } {
+    while b.pending.len() > 0 {
+        let sent = match b.pending.front() { .Some(msg) => Native.publish(msg) == 1, .None => false }
+        if !sent { return }
+        let _ = b.pending.pop_front()
+    }
+}
+
+// False when this worker has consumed every message in the ring.
+fn receive(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut inbox: [u8]) -> bool needs { Native, std.sys.Poll, std.sys.Net } {
+    let n = Native.next(mut inbox)
+    if n == 0 { return false }
+    if inbox[0..4].eq(b"PUB ") { deliver(mut b,mut peers,mut poll,inbox[0..n]) }
+    else { dispatch(mut b,mut peers,mut poll,inbox[0..n]) }
+    true
+}
+// The next word of a message. Channel names and socket ids have no spaces.
+fn word(data: [u8], mut at: u64) -> str {
+    let start = at
+    while at < data.len && data[at] != 32 { at += 1 }
+    let text = std.bytes.to_str(data[start..at]) ?? ""
+    if at < data.len { at += 1 }
+    text
+}
+// One publication for all its channels: PUB except channels split name... body.
+// The body is the event with a gap at split, where each channel name belongs.
+fn publication(channels: Vec<str>, except: str, event: str, data: str) -> str {
+    let e = std.json.encode(event)
+    let d = std.json.encode(data)
+    let head = "{\"event\":${e},\"channel\":"
+    let names = std.text.join(channels," ")
+    let count = channels.len()
+    let split = head.len
+    "PUB ${except} ${count} ${split} ${names} ${head},\"data\":${d}}"
+}
+fn deliver(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net } {
+    let at = 4u64
+    let except = word(data,mut at)
+    let count = number(word(data,mut at))
+    let split = number(word(data,mut at))
+    let names: Vec<str> = Vec.new()
+    for _ in 0u64..count { names.push(word(data,mut at)) }
+    if at+split > data.len { return }
+    let head = std.bytes.to_str(data[at..at+split]) ?? return
+    let tail = std.bytes.to_str(data[at+split..data.len]) ?? return
+    for i in 0u64..names.len() {
+        let name = names[i]
+        if b.ids.get_cloned_str(name) is .None { continue }
+        fanout(mut b,mut peers,mut poll,name,except,"${head}\"${name}\"${tail}","")
+    }
+}
+fn dispatch(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net } {
+    let n = data.len
+    if n < 7 { return }
+    let end = topic_end(data)
+    if end == 0 || end+1 >= n { return }
+    let ch = std.bytes.to_str(data[4..end]) ?? return
+    let tail = std.bytes.to_str(data[end+1..n]) ?? return
+    let sep = tail.find(" ") ?? return
+    let sid = tail[0..sep].clone()
+    let text = tail[sep+1..tail.len].clone()
+    change_room(mut b,mut peers,mut poll,ch,sid,text,data[0..4].eq(b"ADD ")) ?? ()
+}
+
+test "dynamic membership" {
+    let b = Book {}
+    let p = Peer {}
+    for i in 0u64..1024u64 { join(mut b,mut p,7,"topic-${i}") }
+    assert p.topics.len() == 1024
+    leave(mut b,mut p,"topic-64")
+    assert b.ids.len() == 1023
+    detach(mut b,mut p)
+    assert b.ids.len() == 0
+}
+test "publication words" {
+    let names: Vec<str> = Vec.new()
+    names.push("news")
+    names.push("private-a.1")
+    let msg = publication(names,"12.34","a b","{\"x\":1}")
+    assert msg == "PUB 12.34 2 25 news private-a.1 {\"event\":\"a b\",\"channel\":,\"data\":\"{\\\"x\\\":1}\"}"
+    let at = 4u64
+    assert word(msg,mut at) == "12.34"
+    assert word(msg,mut at) == "2"
+    assert word(msg,mut at) == "25"
+    assert word(msg,mut at) == "news"
+    assert word(msg,mut at) == "private-a.1"
+    assert at+25 < msg.len && msg.byte(at) == 123
+}
+test "channel grammar" {
+    assert topic_end(b"PUB orders.it-1 value") == 15
+    assert topic_end(b"SUB xyz@a,b;c=1") == 15
+    assert topic_end(b"SUB aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == 168
+    assert topic_end(b"SUB aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == 0
+    assert topic_end(b"SUB /bad") == 0
+    assert topic_end(b"SUB ") == 0
+}

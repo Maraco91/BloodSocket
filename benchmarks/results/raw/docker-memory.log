@@ -1,0 +1,18 @@
+$ bash bench/container.sh 10000
+10000 clients: 52 MiB, of which kernel 38 MiB; peak 54 MiB, no limit; 4.46 KiB per connection; 100000 deliveries verified, last recipient after 60 ms (median of 10)
+$ bash bench/container.sh 10000 -e BS_COMPACT=0
+10000 clients: 300 MiB, of which kernel 38 MiB; peak 301 MiB, no limit; 29.83 KiB per connection; 100000 deliveries verified, last recipient after 60 ms (median of 10)
+$ bash bench/container.sh 10000
+10000 clients: 52 MiB, of which kernel 38 MiB; peak 54 MiB, no limit; 4.49 KiB per connection; 100000 deliveries verified, last recipient after 70 ms (median of 10)
+$ bash bench/container.sh 10000 -e BS_COMPACT=0
+10000 clients: 300 MiB, of which kernel 38 MiB; peak 301 MiB, no limit; 29.82 KiB per connection; 100000 deliveries verified, last recipient after 70 ms (median of 10)
+$ bash bench/container.sh 10000
+10000 clients: 52 MiB, of which kernel 38 MiB; peak 54 MiB, no limit; 4.45 KiB per connection; 100000 deliveries verified, last recipient after 62 ms (median of 10)
+$ bash bench/container.sh 10000 -e BS_COMPACT=0
+10000 clients: 300 MiB, of which kernel 38 MiB; peak 302 MiB, no limit; 29.83 KiB per connection; 100000 deliveries verified, last recipient after 58 ms (median of 10)
+$ bash bench/container.sh 100000 --memory 512m --memory-swap 512m
+100000 clients: 432 MiB, of which kernel 369 MiB; peak 438 MiB, limit 512 MiB; 4.34 KiB per connection; 1000000 deliveries verified, last recipient after 591 ms (median of 10)
+$ bash bench/container.sh 100000 --memory 512m --memory-swap 512m
+100000 clients: 432 MiB, of which kernel 369 MiB; peak 437 MiB, limit 512 MiB; 4.33 KiB per connection; 1000000 deliveries verified, last recipient after 706 ms (median of 10)
+$ bash bench/container.sh 100000 --memory 512m --memory-swap 512m
+100000 clients: 432 MiB, of which kernel 369 MiB; peak 437 MiB, limit 512 MiB; 4.33 KiB per connection; 1000000 deliveries verified, last recipient after 678 ms (median of 10)

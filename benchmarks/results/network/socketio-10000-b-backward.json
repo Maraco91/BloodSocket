@@ -1,0 +1,49 @@
+{
+  "addresses": 2,
+  "cipher": "TLS_AES_256_GCM_SHA384",
+  "clients": 10000,
+  "date": "2026-12-31T15:39:19Z",
+  "events": 50,
+  "generator_cpus": 16,
+  "memory_after_events": {
+    "used_MiB": 1263.0,
+    "peak_MiB": 1388.16,
+    "kernel_MiB": 70.09,
+    "sockets_MiB": 0.03,
+    "rss_MiB": 1609.77,
+    "pss_MiB": 1246.79,
+    "machine_MiB": 1343.08
+  },
+  "memory_connected": {
+    "used_MiB": 1005.64,
+    "peak_MiB": 1121.69,
+    "kernel_MiB": 62.09,
+    "sockets_MiB": 0.0,
+    "rss_MiB": 1358.84,
+    "pss_MiB": 997.9,
+    "machine_MiB": 1094.86
+  },
+  "message": "42[\"tick\",{\"v\":\"00000000000000000000000000000050\"}]",
+  "retries": 0,
+  "seconds_to_connect": 2.4868477540000002,
+  "server": "socketio",
+  "target": {
+    "host": "bench-b",
+    "kernel": "6.12.122+deb13-cloud-amd64",
+    "cpu": "AMD EPYC 7543 32-Core Processor",
+    "cpus": 8,
+    "versions": {
+      "bloodsocket": "0.1.0",
+      "sockudo": "5.3.0",
+      "reverb": "1.15.0",
+      "uwebsockets": "20.72.0",
+      "socketio": "4.8.4",
+      "laravel": "13.50.0",
+      "php": "8.4.29",
+      "ev": "1.3.1",
+      "node": "26.15.1",
+      "redis": "8.0.2",
+      "openssl": "3.5.10"
+    }
+  }
+}

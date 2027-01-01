@@ -1,0 +1,261 @@
+== 14:41:43 bloodsocket on a, 100000 clients
+bloodsocket started in 6.4 s
+100000 clients in 22.1 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 347.0 ms, p99 362.7 ms, all 100000 answer
+== 14:43:21 bloodsocket-send on a, 100000 clients
+bloodsocket-send started in 6.2 s
+100000 clients in 22.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 368.3 ms, p99 389.9 ms, all 100000 answer
+== 14:45:01 bloodsocket-no-ktls on a, 100000 clients
+bloodsocket-no-ktls started in 6.2 s
+100000 clients in 23.1 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 406.9 ms, p99 418.2 ms, all 100000 answer
+== 14:46:45 uwebsockets on a, 100000 clients
+uwebsockets started in 8.1 s
+100000 clients in 20.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 350.0 ms, p99 366.7 ms, all 100000 answer
+== 14:48:23 sockudo on a, 100000 clients
+sockudo started in 6.5 s
+100000 clients in 22.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 536.7 ms, p99 565.7 ms, all 100000 answer
+== 14:50:30 socketio on a, 100000 clients
+socketio started in 8.0 s
+100000 clients in 31.6 s, 0 retries, TLS_AES_256_GCM_SHA384
+client: EOF
+client: EOF
+client: EOF
+client: EOF
+client: EOF
+panic: event 45 reached 0 clients of 100000
+
+goroutine 1 [running]:
+main.main()
+	/tmp/load.go:404 +0x2134
+FAILED socketio on a
+== 14:52:26 reverb on a, 100000 clients
+reverb started in 7.8 s
+100000 clients in 42.6 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 656.2 ms, p99 784.8 ms, all 100000 answer
+== 14:55:01 reverb on b, 100000 clients
+reverb started in 8.2 s
+100000 clients in 42.7 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 584.4 ms, p99 768.3 ms, all 100000 answer
+== 14:57:29 socketio on b, 100000 clients
+socketio started in 8.2 s
+100000 clients in 30.8 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 589.0 ms, p99 602.2 ms, all 100000 answer
+== 14:59:42 sockudo on b, 100000 clients
+sockudo started in 6.5 s
+100000 clients in 21.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 477.1 ms, p99 499.5 ms, all 100000 answer
+== 15:01:41 uwebsockets on b, 100000 clients
+uwebsockets started in 8.1 s
+100000 clients in 20.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 316.4 ms, p99 336.3 ms, all 100000 answer
+== 15:03:16 bloodsocket-no-ktls on b, 100000 clients
+bloodsocket-no-ktls started in 6.2 s
+100000 clients in 22.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 363.1 ms, p99 388.5 ms, all 100000 answer
+== 15:04:55 bloodsocket-send on b, 100000 clients
+bloodsocket-send started in 6.2 s
+100000 clients in 22.4 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 334.0 ms, p99 350.5 ms, all 100000 answer
+== 15:06:31 bloodsocket on b, 100000 clients
+bloodsocket started in 6.2 s
+100000 clients in 22.4 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 313.5 ms, p99 325.2 ms, all 100000 answer
+== 15:08:06 reverb on a, 100000 clients
+reverb started in 7.8 s
+100000 clients in 42.3 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 653.8 ms, p99 698.2 ms, all 100000 answer
+== 15:10:40 socketio on a, 100000 clients
+socketio started in 8.0 s
+100000 clients in 31.6 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 650.5 ms, p99 704.6 ms, all 100000 answer
+== 15:13:00 sockudo on a, 100000 clients
+sockudo started in 6.6 s
+100000 clients in 22.9 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 523.1 ms, p99 544.9 ms, all 100000 answer
+== 15:15:06 uwebsockets on a, 100000 clients
+uwebsockets started in 8.1 s
+100000 clients in 20.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 348.7 ms, p99 361.0 ms, all 100000 answer
+== 15:16:43 bloodsocket-no-ktls on a, 100000 clients
+bloodsocket-no-ktls started in 6.2 s
+100000 clients in 22.6 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 404.7 ms, p99 411.2 ms, all 100000 answer
+== 15:18:27 bloodsocket-send on a, 100000 clients
+bloodsocket-send started in 6.2 s
+100000 clients in 22.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 372.2 ms, p99 397.0 ms, all 100000 answer
+== 15:20:07 bloodsocket on a, 100000 clients
+bloodsocket started in 6.2 s
+100000 clients in 23.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 347.4 ms, p99 356.8 ms, all 100000 answer
+== 15:21:46 bloodsocket on b, 100000 clients
+bloodsocket started in 6.2 s
+100000 clients in 22.4 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 314.3 ms, p99 325.1 ms, all 100000 answer
+== 15:23:21 bloodsocket-send on b, 100000 clients
+bloodsocket-send started in 6.2 s
+100000 clients in 22.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 336.1 ms, p99 353.4 ms, all 100000 answer
+== 15:24:56 bloodsocket-no-ktls on b, 100000 clients
+bloodsocket-no-ktls started in 6.2 s
+100000 clients in 22.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 360.2 ms, p99 370.6 ms, all 100000 answer
+== 15:26:35 uwebsockets on b, 100000 clients
+uwebsockets started in 8.3 s
+100000 clients in 20.5 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 314.7 ms, p99 324.7 ms, all 100000 answer
+== 15:28:09 sockudo on b, 100000 clients
+sockudo started in 6.5 s
+100000 clients in 23.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 479.7 ms, p99 513.3 ms, all 100000 answer
+== 15:30:11 socketio on b, 100000 clients
+socketio started in 8.3 s
+100000 clients in 31.1 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 592.7 ms, p99 627.2 ms, all 100000 answer
+== 15:32:25 reverb on b, 100000 clients
+reverb started in 7.9 s
+100000 clients in 42.2 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 595.9 ms, p99 1075.8 ms, all 100000 answer
+== 15:34:53 finished, 1 failed
+== 15:34:53 bloodsocket on a, 10000 clients
+bloodsocket started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 35.8 ms, p99 45.5 ms, all 10000 answer
+== 15:35:19 bloodsocket-send on a, 10000 clients
+bloodsocket-send started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 38.7 ms, p99 55.3 ms, all 10000 answer
+== 15:35:45 bloodsocket-no-ktls on a, 10000 clients
+bloodsocket-no-ktls started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 41.8 ms, p99 48.0 ms, all 10000 answer
+== 15:36:11 uwebsockets on a, 10000 clients
+uwebsockets started in 8.0 s
+10000 clients in 1.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 35.0 ms, p99 42.6 ms, all 10000 answer
+== 15:36:38 sockudo on a, 10000 clients
+sockudo started in 6.5 s
+10000 clients in 1.3 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 51.7 ms, p99 58.5 ms, all 10000 answer
+== 15:37:15 socketio on a, 10000 clients
+socketio started in 7.9 s
+10000 clients in 2.7 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 66.1 ms, p99 87.6 ms, all 10000 answer
+== 15:37:45 reverb on a, 10000 clients
+reverb started in 7.7 s
+10000 clients in 4.1 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 67.6 ms, p99 69.2 ms, all 10000 answer
+== 15:38:17 reverb on b, 10000 clients
+reverb started in 7.7 s
+10000 clients in 4.1 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 62.7 ms, p99 71.0 ms, all 10000 answer
+== 15:38:49 socketio on b, 10000 clients
+socketio started in 8.2 s
+10000 clients in 2.5 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 61.2 ms, p99 85.6 ms, all 10000 answer
+== 15:39:19 sockudo on b, 10000 clients
+sockudo started in 6.5 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 45.6 ms, p99 49.2 ms, all 10000 answer
+== 15:39:55 uwebsockets on b, 10000 clients
+uwebsockets started in 7.9 s
+10000 clients in 1.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 38.8 ms, p99 45.9 ms, all 10000 answer
+== 15:40:23 bloodsocket-no-ktls on b, 10000 clients
+bloodsocket-no-ktls started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 47.3 ms, p99 57.9 ms, all 10000 answer
+== 15:40:49 bloodsocket-send on b, 10000 clients
+bloodsocket-send started in 6.2 s
+10000 clients in 1.1 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 42.9 ms, p99 49.6 ms, all 10000 answer
+== 15:41:15 bloodsocket on b, 10000 clients
+bloodsocket started in 6.2 s
+10000 clients in 1.1 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 38.8 ms, p99 44.8 ms, all 10000 answer
+== 15:41:41 reverb on a, 10000 clients
+reverb started in 7.4 s
+10000 clients in 4.1 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 68.6 ms, p99 81.1 ms, all 10000 answer
+== 15:42:12 socketio on a, 10000 clients
+socketio started in 8.1 s
+10000 clients in 2.6 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 66.1 ms, p99 92.4 ms, all 10000 answer
+== 15:42:43 sockudo on a, 10000 clients
+sockudo started in 6.5 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 50.9 ms, p99 55.1 ms, all 10000 answer
+== 15:43:19 uwebsockets on a, 10000 clients
+uwebsockets started in 7.7 s
+10000 clients in 1.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 36.2 ms, p99 47.3 ms, all 10000 answer
+== 15:43:46 bloodsocket-no-ktls on a, 10000 clients
+bloodsocket-no-ktls started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 42.2 ms, p99 48.1 ms, all 10000 answer
+== 15:44:12 bloodsocket-send on a, 10000 clients
+bloodsocket-send started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 38.6 ms, p99 46.2 ms, all 10000 answer
+== 15:44:38 bloodsocket on a, 10000 clients
+bloodsocket started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 35.7 ms, p99 47.4 ms, all 10000 answer
+== 15:45:04 bloodsocket on b, 10000 clients
+bloodsocket started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 36.3 ms, p99 44.1 ms, all 10000 answer
+== 15:45:29 bloodsocket-send on b, 10000 clients
+bloodsocket-send started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 40.2 ms, p99 48.6 ms, all 10000 answer
+== 15:45:55 bloodsocket-no-ktls on b, 10000 clients
+bloodsocket-no-ktls started in 6.2 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 43.0 ms, p99 50.3 ms, all 10000 answer
+== 15:46:21 uwebsockets on b, 10000 clients
+uwebsockets started in 7.9 s
+10000 clients in 1.0 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 37.3 ms, p99 48.4 ms, all 10000 answer
+== 15:46:48 sockudo on b, 10000 clients
+sockudo started in 6.5 s
+10000 clients in 1.2 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 46.0 ms, p99 50.3 ms, all 10000 answer
+== 15:47:25 socketio on b, 10000 clients
+socketio started in 7.8 s
+10000 clients in 2.6 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 60.7 ms, p99 83.6 ms, all 10000 answer
+== 15:47:55 reverb on b, 10000 clients
+reverb started in 7.5 s
+10000 clients in 4.1 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 61.4 ms, p99 72.2 ms, all 10000 answer
+== 15:48:26 finished, 0 failed
+ALL DONE
+== 15:49:04 socketio on a, 100000 clients
+socketio started in 7.9 s
+100000 clients in 32.2 s, 0 retries, TLS_AES_256_GCM_SHA384
+last client: median 647.6 ms, p99 690.5 ms, all 100000 answer
+== 15:51:24 finished, 0 failed
+MEMCHECK bloodsocket-send 15:51:24
+== 15:51:24 bloodsocket-send on a, 100000 clients
+bloodsocket-send started in 6.2 s
+100000 clients in 23.1 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 368.9 ms, p99 379.8 ms, all 100000 answer
+== 15:52:06 finished, 0 failed
+MEMCHECK bloodsocket 15:52:06
+== 15:52:06 bloodsocket on a, 100000 clients
+bloodsocket started in 6.2 s
+100000 clients in 22.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 347.8 ms, p99 363.9 ms, all 100000 answer
+== 15:52:48 finished, 0 failed
+MEMCHECK uwebsockets 15:52:48
+== 15:52:48 uwebsockets on a, 100000 clients
+uwebsockets started in 8.4 s
+100000 clients in 20.7 s, 0 retries, TLS_AES_128_GCM_SHA256
+last client: median 346.7 ms, p99 353.9 ms, all 100000 answer
+== 15:53:29 finished, 0 failed
+EXTRA DONE

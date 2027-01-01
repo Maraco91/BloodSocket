@@ -1,0 +1,80 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The programs in bin/ must be what the source gives.
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BLOOD: blood-0.0.28-linux-x86_64.tar.gz
+      BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood and the OpenSSL headers
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$BLOOD" "https://github.com/anomalyco/blood/releases/download/v0.0.28/$BLOOD"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/$BLOOD" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$BLOOD" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libssl-dev
+      - name: Build, and compare with the programs in bin/
+        run: |
+          (cd bin && sha256sum -c SHA256SUMS)
+          cp -r bin "$RUNNER_TEMP/committed"
+          bash scripts/build.sh
+          for program in bloodsocket launcher; do
+            for folder in bin "$RUNNER_TEMP/committed"; do
+              # The version of the compiler is written in both, and Ubuntu updates it.
+              objcopy --remove-section .comment --remove-section .note.gnu.build-id \
+                "$folder/$program" "$folder/$program.plain"
+            done
+            cmp "bin/$program.plain" "$RUNNER_TEMP/committed/$program.plain"
+          done
+
+  test:
+    name: Test (${{ matrix.test }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [protocol, stability, native, docker, laravel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Load kernel TLS
+        if: matrix.test == 'docker' || matrix.test == 'stability'
+        run: sudo modprobe tls
+      - name: Make a Laravel app
+        if: matrix.test == 'laravel'
+        run: |
+          composer create-project --no-interaction --no-progress --quiet laravel/laravel:^12 "$RUNNER_TEMP/app"
+          composer require --no-interaction --no-progress --quiet -d "$RUNNER_TEMP/app" pusher/pusher-php-server:^7.3
+          echo "LARAVEL_APP=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
+      - name: Test
+        run: |
+          sudo prlimit --pid $$ --nofile=300000:300000
+          npm run test:${{ matrix.test }}

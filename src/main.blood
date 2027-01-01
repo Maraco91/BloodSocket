@@ -1,0 +1,319 @@
+/// The event loop: accepts connections, speaks HTTP, upgrades to WebSocket, enforces timeouts.
+namespace bloodsocket
+
+pub fn is_ows(c: u8) -> bool { c == 32 || c == 9 }
+
+fn header(rx: [u8], name: str) -> str {
+    let i = 0u64
+    while i < rx.len {
+        let start = i
+        while i < rx.len && rx[i] != 13 { i += 1 }
+        let colon = start
+        while colon < i && rx[colon] != 58 { colon += 1 }
+        if colon < i && std.bytes.eq_ignore_ascii_case(rx, start, colon, name) {
+            let a = colon + 1
+            let b = i
+            while a < b && is_ows(rx[a]) { a += 1 }
+            while b > a && is_ows(rx[b-1]) { b -= 1 }
+            return std.bytes.to_str(rx[a..b]) ?? ""
+        }
+        i += 2
+    }
+    ""
+}
+
+
+struct Peer {
+    topics: Vec<Member> = Vec.new()
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    sid: str = ""
+    open: bool = false
+    closing: bool = false
+    live: bool = false
+    retry: u64 = 0
+    touched: u64 = 0
+    second: u64 = 0
+    whispers: u64 = 0
+    need: u64 = 0
+    status: u64 = 0
+}
+
+fn answer(mut p: Peer, status: u64) -> bool {
+    p.tx.push_str("HTTP/1.1 ${status} Response\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}")
+    p.closing = true
+    true
+}
+// A refused body is counted and thrown away, never collected. Answering only at
+// its end lets an honest client with a wrong secret read the 401.
+fn discard(mut p: Peer) -> bool {
+    let n = p.rx.len()
+    p.rx = std.bytes.Bytes.new()
+    if p.need > n { p.need -= n; return true }
+    answer(mut p,p.status)
+}
+
+fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native } {
+    let pos = 0u64
+    let n = p.rx.len()
+    if !p.open {
+        if p.status != 0 { return discard(mut p) }
+        if p.need > n { return true }
+        while pos+4 <= n && !p.rx.view_of()[pos..pos+4].eq(b"\r\n\r\n") { pos += 1 }
+        if pos > 8192 { return false }
+        if pos+4 > n { return true }
+        pos += 4
+        let h = p.rx.view_of()[0..pos]
+        let head = std.bytes.to_str(h) ?? return false
+        let line = head.split("\r\n")[0].split(" ")
+        if line.len() != 3 || line[2] != "HTTP/1.1" || header(h,"Transfer-Encoding") != "" { return false }
+        if line[0] == "GET" && line[1] == "/healthz" {
+            p.tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+            p.closing = true
+            return true
+        }
+        if line[0] == "POST" {
+            let size = number(header(h,"Content-Length"))
+            if size == 0 || size > 163840 { return false }
+            if p.need == 0 {
+                p.need = pos+size
+                p.status = refusal(names,line[1])
+                if p.status != 0 { return discard(mut p) }
+                if p.need > n { return true }
+            }
+            let status = post(names,line[1],p.rx.view_of()[pos..pos+size]) ?? 400u64
+            return answer(mut p,status)
+        }
+        let appkey = names.key
+        let origin = header(h,"Origin")
+        if line[0] != "GET" || line[1].split("?")[0] != "/app/${appkey}" || (origin != "" && !names.origins.contains(origin)) { return false }
+        let tokens = header(h,"Connection").split(",")
+        let upgrade = false
+        for i in 0u64..tokens.len() { if tokens[i].trim().eq_ignore_ascii_case("upgrade") { upgrade = true } }
+        if !upgrade { return false }
+        if !header(h,"Upgrade").eq_ignore_ascii_case("websocket") || header(h,"Sec-WebSocket-Version") != "13" { return false }
+        let key = websocket_accept_key(header(h,"Sec-WebSocket-Key"))
+        if key == "" { return false }
+        p.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n")
+        let x = Native.random() % 1000000000
+        let y = Native.random() % 1000000000
+        p.sid = "${x}.${y}"
+        let sid = p.sid
+        let data = std.json.encode("{\"socket_id\":\"${sid}\",\"activity_timeout\":30}")
+        reply(mut p,"{\"event\":\"pusher:connection_established\",\"data\":${data}}")
+        p.open = true
+        names.waiting -= 1
+        let _ = Native.compact(slot.to_i32())
+    }
+    while pos < n {
+        match ws_decode_frame(p.rx.view_of()[pos..n],16384) {
+            .Incomplete => { break },
+            .Frame { frame, consumed } => {
+                if !frame.masked || !frame.fin { return false }
+                let op = frame.opcode
+                if op == 1 { handle(mut p,mut names,slot,frame.payload.view_of()) ?? deny(mut p) }
+                else if op == 9 || op == 8 {
+                    ws_encode_frame_into(mut p.tx,true,if op == 9 { 10u8 } else { op },frame.payload.view_of(),.None)
+                    if op == 8 { p.closing = true; break }
+                } else if op != 10 { return false }
+                pos += consumed
+                if p.tx.len() > 131072 { return false }
+            },
+            _ => { return false },
+        }
+    }
+    if pos == n {
+        if p.rx.cap() > 512 { p.rx = std.bytes.Bytes.new() } else { p.rx.clear() }
+    } else if pos > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(p.rx.view_of()[pos..n])
+        p.rx = move rest
+    }
+    true
+}
+
+fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, Native } {
+    if !p.live { return }
+    if !p.open { names.waiting -= 1 }
+    let raw = slot.to_i32()
+    std.sys.Poll.deregister(mut poll,raw) ?? ()
+    let _ = Native.release(raw)
+    std.sys.Net.close_quiet(move std.os.from_raw(raw))
+    for j in 0u64..p.topics.len() {
+        let name = names.topics[p.topics[j].channel].name.clone()
+        unwatch(mut names,p,name)
+    }
+    detach(mut names,mut p)
+    p = Peer {}
+}
+
+// Makes room for a new connection by dropping the one that has been unfinished
+// for longest. Real clients need a moment, so nobody goes before PATIENCE
+// seconds, and never a publisher whose signature has been accepted.
+const PATIENCE: u64 = 3
+fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll, Native } {
+    loop {
+        let a = match b.arrivals.front() { .Some(first) => first, .None => { return false } }
+        let i = a.slot
+        let stale = !peers[i].live || peers[i].open || peers[i].touched != a.at
+        let trusted = peers[i].need > 0 && peers[i].status == 0
+        if !stale && !trusted && Native.time() < a.at+PATIENCE { return false }
+        let _ = b.arrivals.pop_front()
+        if stale || trusted { continue }
+        drop_peer(mut peers[i],mut b,i,mut poll)
+        return true
+    }
+}
+
+// One read per turn, at most one TLS record. The poller is level triggered:
+// unread bytes wake this socket again after the ring and the other peers.
+const READS_PER_TURN: u64 = 1
+// The ring gets a share of time, since one message may serve 100 large channels.
+const RING_TURN_MS: u64 = 20
+
+fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slot: u64) -> bool needs { std.sys.Poll, Native } fails { std.sys.IoError } {
+    let buf: [u8;16384] = [0u8;16384]
+    let reads = 0u64
+    loop {
+        if p.tx.len() > 0 {
+            let size = if p.retry > 0 { p.retry } else { p.tx.len() }
+            let n = Native.write(raw,p.tx.view_of()[0..size])
+            if n < 0 { return false }
+            if n == 0 { p.retry = size; break }
+            p.retry = 0
+            if n.to_u64() == p.tx.len() {
+                p.tx = std.bytes.Bytes.new()
+                if p.closing { return false }
+            } else {
+                let remain = std.bytes.Bytes.new()
+                remain.push_bytes(p.tx.view_of()[n.to_u64()..p.tx.len()])
+                p.tx = move remain
+            }
+            continue
+        }
+        // Bytes already inside OpenSSL would not wake the poller: read them now.
+        if reads >= READS_PER_TURN && Native.buffered(raw) == 0 {
+            std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+            return true
+        }
+        reads += 1
+        let n = Native.read(raw,mut buf)
+        if n == -1 { return false }
+        if n == -2 { break }
+        if n == 0 {
+            std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+            return true
+        }
+        p.rx.push_bytes(buf[0..n.to_u64()])
+        if p.rx.len() > 188416 || !consume(mut p,mut names,slot) { return false }
+        if p.open { p.touched = Native.time() }
+    }
+    std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
+    true
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Env } fails { std.sys.IoError } {
+    provide { Native } { run()? }
+}
+fn run() needs { std.sys.Net, std.sys.Poll, std.sys.Env, Native } fails { std.sys.IoError } {
+    let names = Book {}
+    names.app = std.os.env("BS_APP_ID") ?? ""
+    names.key = std.os.env("BS_APP_KEY") ?? ""
+    names.public_names = (std.os.env("BS_PUBLIC") ?? "").split(",")
+    names.origins = (std.os.env("BS_ORIGINS") ?? "").split(",")
+    assert valid_channel(names.key) && valid_channel(names.app) && names.origins[0] != ""
+    let timer = Native.setup()
+    assert timer >= 0
+    names.room = Native.pending()
+    let host = std.os.env("BS_HOST") ?? "127.0.0.1"
+    let address = std.sys.SocketAddr.parse_ip(host,Native.port()) ?? return
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 4096, reuse_port: true })?
+    defer { std.sys.Net.close_quiet(move listener) }
+    std.sys.Net.set_nonblocking(listener,true)?
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 0 },std.sys.Interest.of(.Readable))?
+    let notifier = Native.open()
+    assert notifier >= 0
+    std.sys.Poll.register(mut poll,notifier,std.sys.Token { raw: 1 },std.sys.Interest.of(.Readable))?
+    std.sys.Poll.register(mut poll,timer,std.sys.Token { raw: 2 },std.sys.Interest.of(.Readable))?
+    let peers: Vec<Peer> = Vec.new()
+    let events: Vec<std.sys.PollEvent> = Vec.new()
+    let paused = false
+    let full = false
+    let ticks = 0u64
+    let inbox: [u8;81920] = [0u8;81920]
+    loop {
+        Native.beat()
+        let timeout: Option<u64> = if names.pending.len() > 0 { .Some(1000000u64) } else if paused { .Some(100000000u64) } else { .None }
+        let _ = std.sys.Poll.wait(mut poll,mut events,timeout)?
+        let inbound = false
+        let resume = events.len() == 0
+        for i in 0u64..events.len() {
+            let id = events[i].token.raw
+            if id == 1 { inbound = true }
+            else if id == 2 {
+                let _ = Native.tick()
+                resume = true
+                ticks += 1
+                if ticks % 5 != 0 { continue }
+                let now = Native.time()
+                for j in 0u64..peers.len() {
+                    let ttl = if peers[j].open { 300u64 } else { 15u64 }
+                    if peers[j].live && now > peers[j].touched+ttl { drop_peer(mut peers[j],mut names,j,mut poll) }
+                }
+            } else if id == 0 {
+                for _ in 0..64 {
+                    if names.waiting >= names.room && !evict(mut names,mut peers,mut poll) {
+                        // All young: a reconnection storm. Leave the others in the
+                        // kernel queue until somebody finishes.
+                        std.sys.Poll.deregister_fd(mut poll,listener.borrow())?
+                        paused = true
+                        full = true
+                        let _ = Native.crowded(1)
+                        break
+                    }
+                    let raw = try { std.os.into_raw(move std.sys.Net.accept_nonblocking(listener)?) } catch { e => if e.kind == .WouldBlock { -1i32 } else { -2i32 } }
+                    if raw == -2 {
+                        // Out of descriptors. The listener stays readable, so stop
+                        // watching it for a while instead of spinning on accept.
+                        std.sys.Poll.deregister_fd(mut poll,listener.borrow())?
+                        paused = true
+                        let _ = Native.crowded(0)
+                    }
+                    if raw < 0 { break }
+                    if Native.attach(raw) != 1 {
+                        std.sys.Net.close_quiet(move std.os.from_raw(raw))
+                        continue
+                    }
+                    let slot = raw.to_u64()
+                    while peers.len() <= slot { peers.push(Peer {}) }
+                    let now = Native.time()
+                    peers[slot] = Peer { live: true, touched: now }
+                    names.waiting += 1
+                    names.arrivals.push_back(Arrival { slot, at: now })
+                    std.sys.Poll.register(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+                }
+            } else if peers[id].live {
+                let keep = service(mut peers[id],id.to_i32(),mut poll,mut names,id) ?? false
+                if !keep { drop_peer(mut peers[id],mut names,id,mut poll) }
+            }
+        }
+        if inbound {
+            let started = Native.millis()
+            while receive(mut names,mut peers,mut poll,mut inbox) && Native.millis() < started+RING_TURN_MS {}
+        }
+        flush(mut names)
+        if paused && (resume || (full && names.waiting < names.room)) {
+            std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 0 },std.sys.Interest.of(.Readable))?
+            paused = false
+            full = false
+        }
+    }
+}
+test "RFC 6455 handshake" {
+    assert websocket_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    assert header(b"GET / HTTP/1.1\r\nuPgRaDe: websocket\r\n\r\n","Upgrade") == "websocket"
+}
+
+

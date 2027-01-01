@@ -1,0 +1,33 @@
+/// Everything the Blood code calls in the C files under src/native.
+namespace bloodsocket
+
+extern service Native {
+    fn eligible(fd: i32) -> i32 = "bs_eligible"
+    fn compact(fd: i32) -> i32 = "bs_compact"
+    fn depth() -> u64 = "bs_depth"
+    fn begin(frame: [u8]) -> i32 = "bs_begin"
+    fn batch(fds: [u32], mut status: [i32]) -> u64 = "bs_batch"
+    fn finish(mut status: [i32]) -> u64 = "bs_finish"
+    fn fallback(fd: i32, packet: [u8]) -> i32 = "bs_fallback"
+    fn port() -> u16 = "bs_port"
+    fn setup() -> i32 = "bs_init"
+    fn attach(fd: i32) -> i32 = "bs_attach"
+    fn release(fd: i32) -> i32 = "bs_detach"
+    fn read(fd: i32, mut out: [u8]) -> i32 = "bs_read"
+    fn buffered(fd: i32) -> i32 = "bs_buffered"
+    fn crowded(full: i32) -> i32 = "bs_crowded"
+    fn beat() = "bs_beat"
+    fn worn(fd: i32) -> i32 = "bs_worn"
+    fn pending() -> u64 = "bs_pending"
+    fn write(fd: i32, packet: [u8]) -> i32 = "bs_write"
+    fn random() -> u64 = "bs_random"
+    fn time() -> u64 = "bs_time"
+    fn tick() -> i32 = "bs_tick"
+    fn check(text: [u8], signature: [u8]) -> i32 = "bs_check"
+    fn checksum(body: [u8], proof: [u8]) -> i32 = "bs_checksum"
+    fn open() -> i32 = "bs_open"
+    fn publish(data: [u8]) -> i32 = "bs_send"
+    fn publish_all(data: [u8], ends: [u32]) -> i32 = "bs_send_all"
+    fn millis() -> u64 = "bs_millis"
+    fn next(mut data: [u8]) -> u64 = "bs_next"
+}

@@ -1,0 +1,54 @@
+/// When things happen, in seconds, and the numbers on screen. A beat of the music is half a second.
+namespace bloodshot.bloodsocket
+
+pub const CUT_MEMORY: f32 = 4.0
+pub const CUT_SPEED: f32 = 11.5
+pub const CUT_TRUST: f32 = 17.0
+pub const CUT_END: f32 = 21.5
+pub const FINISH: f32 = 27.0
+
+/// The drop touches the pool.
+pub const SPLASH: f32 = 1.5
+/// The glasses start to fill, and the last one is full.
+pub const FILL_FROM: f32 = 4.75
+pub const FILL_TO: f32 = 8.75
+/// The message goes out to 100,000 people.
+pub const SEND: f32 = 13.5
+/// Median time to the last of 100,000 clients, in seconds: benchmarks/results/network.csv.
+pub const REACH: f32 = 0.353
+/// The drop of the logo lands.
+pub const LAND: f32 = 22.0
+
+pub struct Server { pub name: str, pub mib: f32 }
+
+/// Memory of the whole machine with 100,000 clients: benchmarks/results/network.csv.
+pub fn servers() -> Vec<Server> {
+    [
+        Server { name: "BloodSocket", mib: 865.0 }
+        Server { name: "µWebSockets.js", mib: 961.0 }
+        Server { name: "Sockudo", mib: 6189.0 }
+        Server { name: "Socket.IO", mib: 6988.0 }
+        Server { name: "Laravel Reverb", mib: 7556.0 }
+    ]
+}
+
+/// 0 before `from`, 1 after `from + long`.
+pub fn part(t: f32, from: f32, long: f32) -> f32 { ui.clamp01((t - from) / long) }
+
+/// Slow start, long landing.
+pub fn glide(u: f32) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.45, y1: 0.0, x2: 0.2, y2: 1.0 }, u)
+}
+
+pub fn blend(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// MiB in every glass at `t`: they all fill at the same speed.
+pub fn poured(t: f32) -> f32 { 7556.0 * part(t, FILL_FROM, FILL_TO - FILL_FROM) }
+
+/// "7,556"
+pub fn thousands(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let low = n % 1000
+    let pad = if low < 10 { "00" } else if low < 100 { "0" } else { "" }
+    "${thousands(n / 1000)},$pad$low"
+}

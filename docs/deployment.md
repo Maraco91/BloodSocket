@@ -1,0 +1,59 @@
+# Going online
+
+BloodSocket needs a certificate that browsers trust, a port that they can reach, and the address of your site. It is experimental: read the [limitations](../README.md#limitations) and try it in staging first.
+
+## With Docker
+
+Put your own `fullchain.pem` and `privkey.pem` in `certs/`, readable by the user in `BS_USER`. In `.env`, set `BS_LISTEN=8443` and put your site in `BS_ORIGINS`, then run `bash up.sh`. With Certbot, copy the files with `cp -L`, because the ones in `live/` are symbolic links. After each renewal, copy them again and run `docker compose restart`.
+
+Then, in your Laravel app, paste the new lines that `up.sh` prints, remove `BLOOD_CA` and build the assets again.
+
+The container in `compose.yaml` is read-only, has no capabilities and runs as an unprivileged user. If a worker dies the container exits and the restart policy brings it back.
+
+## Kernel TLS
+
+With the `tls` module of Linux, a connection takes about 9 KiB of the machine's memory instead of 26. Without it BloodSocket works the same and uses more memory.
+
+**Update the kernel before you load it.** [CVE-2026-145930](https://www.openwall.com/lists/oss-security/2026/12/16/3), published in December 2026, lets any local user become root through this module, also from inside a container. The fix is in Linux 6.1.195, 6.6.165, 6.12.122, 6.18.68 and 7.3.9, and in Debian 13 from 6.12.122-1. Ubuntu 22.04 and 24.04 [did not have it yet](https://ubuntu.com/security/CVE-2026-145930) on 27 December 2026. Some providers block the module for this reason: leave the block in place until the running kernel has the fix.
+
+Compare `uname -r` with your distribution's notice, then:
+
+```bash
+sudo modprobe tls                                            # now
+echo tls | sudo tee /etc/modules-load.d/bloodsocket.conf     # at every boot
+```
+
+## Without Docker
+
+The programs in `bin/` are for x86-64 and need glibc 2.38 and OpenSSL 3, for example Ubuntu 24.04 or Debian 13. Check them and start the server:
+
+```bash
+(cd bin && sha256sum -c SHA256SUMS)
+export BS_TLS_CERT=/path/to/fullchain.pem BS_TLS_KEY=/path/to/privkey.pem
+export BS_APP_ID=shop BS_APP_KEY=shop-public BS_APP_SECRET="$(openssl rand -hex 32)"
+export BS_ORIGINS=https://shop.example.org
+bash bin/start.sh
+```
+
+Without `BS_HOST` it answers this computer only. Every setting is in [configuration](configuration.md).
+
+## With systemd
+
+[`deploy/bloodsocket.service`](../deploy/bloodsocket.service) expects the programs in `/opt/bloodsocket/bin` and restarts them with growing pauses, which needs systemd 254 or newer. Put the `BS_*` variables, except the two certificate paths, in a file named `env`, one per line:
+
+```bash
+sudo useradd --system --shell /usr/sbin/nologin bloodsocket
+sudo install -d /opt/bloodsocket/bin
+sudo install bin/bloodsocket bin/launcher bin/start.sh /opt/bloodsocket/bin/
+sudo install -d -m 0700 /etc/bloodsocket
+sudo install -m 0600 fullchain.pem privkey.pem env /etc/bloodsocket/
+sudo install -m 0644 deploy/bloodsocket.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now bloodsocket
+```
+
+## Watching it
+
+`GET /healthz` returns `{"ok":true}` from whichever worker accepted the connection.
+
+The group lives and dies together. When a worker exits, or makes no progress for `BS_WATCHDOG` seconds, the supervisor stops all of them and exits with code 1. This keeps presence consistent: no worker is left with members that another one has forgotten. Clients are disconnected and Pusher JS reconnects by itself. In the tests the service is back about 2 seconds after a killed worker and about 8 seconds after a frozen one.

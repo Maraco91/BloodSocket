@@ -1,0 +1,79 @@
+/// Simulates a drop of blood that lands in a pool, for the first scene of the trailer.
+/// It writes one mesh per frame in target/bloodsocket-data, and takes about 20 minutes on 12 threads.
+namespace bloodshot.bloodsocket_splash
+
+// Metres and seconds.
+priv const CELL: f32 = 0.0008
+priv const CELLS: u32 = 84
+priv const DEPTH: f32 = 0.012
+priv const RADIUS: f32 = 0.0042
+priv const SPEED: f32 = 3.0
+priv const STEP: f32 = 0.000125
+priv const FRAMES: u64 = 165
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// The visible skin of the pool, in centimetres: no walls, no floor, and a rim that lies flat on
+/// the resting level, where the still pool around it takes over.
+priv fn skin(raw: bloodshot.Mesh3D, half: f32) -> bloodshot.Mesh3D {
+    let out = bloodshot.Mesh3D {}
+    let edge = half * 0.94
+    let soft = half * 0.66
+    for i in 0..raw.positions.len() {
+        let p = raw.positions[i]
+        let k = std.f32.smoothstep(soft, edge, std.f32.sqrt(p.x * p.x + p.z * p.z))
+        let y = p.y + (DEPTH - p.y) * k
+        let up = raw.normals[i].lerp(v(0.0, 1.0, 0.0), k).unit()
+        out.vertex(v(p.x * 100.0, (y - DEPTH) * 100.0, p.z * 100.0), up, 0.0, 0.0)
+    }
+    let t: u64 = 0
+    while t + 2 < raw.indices.len() {
+        let a = raw.indices[t].to_u64()
+        let b = raw.indices[t + 1].to_u64()
+        let c = raw.indices[t + 2].to_u64()
+        t += 3
+        let hidden = false
+        for i in [a, b, c] {
+            let p = raw.positions[i]
+            if p.x * p.x + p.z * p.z > edge * edge { hidden = true }
+            // The floor of the tank faces down.
+            if p.y < DEPTH * 0.2 && raw.normals[i].y < 0.3 { hidden = true }
+        }
+        if !hidden { out.triangle(a, b, c) }
+    }
+    out
+}
+
+priv fn simulate() needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let w = CELLS.to_f32() * CELL
+    let blood = bloodshot.LiquidPreset.blood()
+    let world = bloodshot.LiquidWorld.new(bloodshot.LiquidConfig {
+        origin: v(-0.5 * w, 0.0, -0.5 * w), nx: CELLS, ny: 60u32, nz: CELLS, dx: CELL
+        density: blood.density, surface_tension: blood.surface_tension
+        narrow_band_cells: 4.0, flip_blend: 0.0, max_particles: 3_000_000, pressure_tol: 0.01
+    })
+    world.push_box(v(-0.5 * w, 0.0, -0.5 * w), v(0.5 * w, DEPTH, 0.5 * w), v(0.0, 0.0, 0.0))
+    world.push_sphere(v(0.0, DEPTH + RADIUS + 0.0015, 0.0), RADIUS, v(0.0, -SPEED, 0.0))
+    let store = bloodshot.AssetCache.new("target/bloodsocket-data")
+    for f in 0..FRAMES {
+        if f > 0 { let _ = world.step(STEP) }
+        let points = world.to_surface_particles(0.0)
+        let made = bloodshot.surface_liquid_par(points.view_of(), bloodshot.LiquidSurfaceOptions {
+            voxel_size: CELL * 0.6, smooth_radius: CELL * 1.7, isolated_neighbors: 5u32, smooth_iters: 3u32
+        }, 5u32)?
+        let mesh = skin(made.mesh, 0.5 * w)
+        for d in made.droplets {
+            let p = d.position
+            if p.x * p.x + p.z * p.z > 0.2 * w * w { continue }
+            mesh.push_mesh(bloodshot.Mesh3D.icosphere(d.radius * 100.0, 2u32), bloodshot.Transform3D.at(v(p.x * 100.0, (p.y - DEPTH) * 100.0, p.z * 100.0)))
+        }
+        store.put_mesh(bloodshot.CacheKey.new("bloodsocket-splash", 1u32).tag("crown").u64(f).hex(), mesh)?
+        if f % 10 == 0 { std.sys.Stdio.eprintln("frame $f of $FRAMES") }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        try { simulate()?; 0u8 } catch { bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln("$detail"); 1u8 } }
+    }
+}

@@ -1,0 +1,381 @@
+/// The BloodSocket trailer: what 100,000 open connections weigh, and how fast one message reaches them.
+/// Every number comes from benchmarks/results/network.csv in the BloodSocket repository.
+/// First run bloodsocket_splash: it simulates the splash that this film shows.
+namespace bloodshot.bloodsocket
+
+priv const ANTON: u8 = 16u8
+priv const MONO: u8 = 17u8
+/// From the top of a line of Anton to its baseline, in ems.
+priv const BASE: f32 = 1.04
+priv const INK: ui.Color = ui.Color.srgb(242u8, 242u8, 242u8, 1.0)
+priv const MID: ui.Color = ui.Color.srgb(166u8, 166u8, 166u8, 1.0)
+priv const RED: ui.Color = ui.Color.srgb(255u8, 77u8, 99u8, 1.0)
+
+pub struct Trailer {
+    priv anton: bloodshot.FaceTable
+    priv mono: bloodshot.FaceTable
+    priv list: Vec<Server>
+    priv card: bloodshot.MeshId
+    priv splash: Vec<bloodshot.MeshId>
+    priv pool: bloodshot.MeshId
+    priv flat: bloodshot.MeshId
+    priv drop: bloodshot.MeshId
+    priv falling: Vec<bloodshot.MeshId>
+    priv logo: bloodshot.MeshId
+    priv glass: bloodshot.MeshId
+    priv column: bloodshot.MeshId
+    priv skin: bloodshot.MeshId
+    priv stream: bloodshot.MeshId
+    priv crowd: Vec<bloodshot.MeshId>
+}
+
+priv fn blood() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.50, 0.005, 0.014), roughness: 0.07, base_ior: 1.4 }
+}
+
+priv fn quality(spp: u32, key: u64) -> bloodshot.Trace3D {
+    bloodshot.Trace3D { spp, bounces: 5u32, sample_key: .Some(key), denoise_passes: 2u32, coverage_filter: 0.62 }
+}
+
+// ── 1. The drop ──
+
+/// Simulated frames are 1/8 of a millisecond apart. The first five film frames take three each,
+/// then one each: about 130 times slower than life.
+priv fn splash_step(since_s: f32) -> u64 {
+    let n = std.f32.floor(since_s * 60.0 + 0.5).to_u64()
+    if n < 5 { n * 3 } else { n + 10 }
+}
+
+priv fn splash_shot(r: Trailer, mut s: bloodshot.Scene3D, t: f32, key: u64) {
+    let u = part(t, 0.0, CUT_MEMORY)
+    let eye = v(0.0, 2.5 - 0.5 * u, 10.5 - 1.6 * u)
+    let aim = v(0.0, 1.25, 0.0)
+    s.begin(bloodshot.Camera3D.photograph(eye, aim, eye.sub(v(0.0, 0.5, 0.6)).length(), 2.4, 5.0, 9.0), quality(64u32, key))
+    let o = bloodshot.Transform3D {}
+    let n = r.splash.len()
+    if n > 0 && t >= SPLASH - 0.001 {
+        let f = splash_step(t - SPLASH)
+        s.instance(r.splash[if f < n { f } else { n - 1 }], o, blood())
+        s.instance(r.pool, bloodshot.Transform3D.at(v(0.0, -0.0008, 0.0)), blood())
+    } else {
+        s.instance(r.flat, o, blood())
+        // It hangs at first, then falls into the pool at full speed.
+        let high = 2.55 * (1.0 - std.f32.exp((t - SPLASH) * 2.4))
+        let round = part(t, SPLASH - 0.5, 0.5) * (ROUNDING - 1).to_f32()
+        s.instance(r.falling[round.to_u64()], bloodshot.Transform3D.at(v(0.0, 0.15 + high, 0.0)), blood())
+    }
+    let up = v(0.0, 1.0, 0.0)
+    let to = v(0.0, 0.6, 0.0)
+    s.area_light(r.card, v(-7.0, 8.0, -5.0), to, up, 3.0, 7.0, v(900.0, 860.0, 840.0))
+    s.area_light(r.card, v(8.0, 4.5, 1.0), to, up, 1.2, 6.0, v(300.0, 300.0, 320.0))
+}
+
+// ── 2. Memory ──
+
+priv const TALL: f32 = 3.9
+priv const GAP: f32 = 1.16
+
+priv fn level(mib: f32) -> f32 { mib / 7556.0 * TALL }
+
+priv fn glasses_lens(t: f32) -> bloodshot.Camera3D {
+    let k = glide(part(t, FILL_FROM - 0.25, FILL_TO - FILL_FROM + 0.2))
+    let push = part(t, FILL_TO, CUT_SPEED - FILL_TO)
+    let aside = glide(part(t, FILL_TO - 0.35, 0.8))
+    let x = blend(blend(1.45, 2.32, k), 0.30, aside)
+    let eye = v(x, blend(1.3, 2.5, k), blend(6.0, 11.9, k) - 0.25 * push)
+    let aim = v(x, blend(0.95, 1.92, k), 0.0)
+    bloodshot.Camera3D.photograph(eye, aim, eye.z, 0.24, 0.48, 0.0)
+}
+
+priv fn glasses_shot(r: Trailer, mut s: bloodshot.Scene3D, t: f32, key: u64) {
+    s.begin(glasses_lens(t), bloodshot.Trace3D { bounces: 8u32, split_glass: true, ..quality(64u32, key) })
+    s.instance(r.flat, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.012, 0.012, 0.013), roughness: 0.22 })
+    let now = poured(t)
+    for i in 0..r.list.len() {
+        let x = i.to_f32() * GAP
+        let mib = r.list[i].mib
+        s.instance(r.glass, bloodshot.Transform3D.at(v(x, 0.001, 0.0)), bloodshot.Material3D {
+            albedo: v(1.0, 1.0, 1.0), ior: 1.47, roughness: 0.0, transparent_shadows: true, thin_thickness: 0.03
+        })
+        let in_it = if i == 0 { blood() } else {
+            bloodshot.Material3D { albedo: v(0.30, 0.30, 0.31), roughness: 0.1, base_ior: 1.4 }
+        }
+        let h = level(std.num.min<f32>(now, mib))
+        if h > 0.004 {
+            s.instance(r.column, bloodshot.Transform3D.at(v(x, 0.06, 0.0)).scaled(1.0, h, 1.0), in_it)
+            s.instance(r.skin, bloodshot.Transform3D.at(v(x, 0.06 + h, 0.0)), in_it)
+        }
+        // The stream that fills the glass stops when the glass has what its server needs.
+        let done = FILL_FROM + (FILL_TO - FILL_FROM) * mib / 7556.0
+        let foot = if t < FILL_FROM { 9.0 - (t - (FILL_FROM - 0.35)) / 0.35 * 9.0 } else { h }
+        let head = if t < done { 9.0 } else { 9.0 - (t - done) / 0.28 * 9.0 }
+        if t > FILL_FROM - 0.35 && head > h {
+            let wave = 0.012 * std.f32.sin(t * 31.0 + x * 5.0)
+            s.instance(r.stream, bloodshot.Transform3D.at(v(x + wave, 0.06 + foot, 0.0)).scaled(1.0, std.num.max<f32>(head - foot, 0.01), 1.0), in_it)
+        }
+    }
+    let up = v(0.0, 1.0, 0.0)
+    let mid = v(2.3, 2.0, 0.0)
+    s.area_light(r.card, v(-5.0, 4.5, 3.5), mid, up, 1.2, 7.0, v(420.0, 410.0, 400.0))
+    s.area_light(r.card, v(9.5, 4.0, -2.5), mid, up, 1.0, 7.0, v(300.0, 300.0, 310.0))
+    s.area_light(r.card, v(2.0, 9.0, 1.5), mid, v(0.0, 0.0, 1.0), 7.0, 1.6, v(220.0, 220.0, 220.0))
+}
+
+// ── 3 and 4. The crowd ──
+
+/// Seconds since the last message reached group `g`. Below zero, it is still on its way.
+priv fn since(t: f32, g: u64) -> f32 {
+    let late = REACH * (g.to_f32() + 0.5) / GROUPS.to_f32()
+    if t < CUT_TRUST { return t - SEND - late }
+    // One message per second.
+    let a = t - CUT_TRUST - late
+    if a < 0.0 { a + 1.0 } else { a - std.f32.floor(a) }
+}
+
+priv fn crowd_lens(t: f32) -> bloodshot.Camera3D {
+    if t < CUT_TRUST {
+        // Up from among the people, until all 100,000 are in the picture.
+        let k = glide(part(t, CUT_SPEED - 0.15, 1.75))
+        let u = part(t, SEND, CUT_TRUST - SEND)
+        let eye = v(0.0, blend(3.2, 104.0, k * k) - 5.0 * u, blend(26.0, 214.0, k) - 12.0 * u)
+        let aim = v(0.0, blend(1.9, 27.0, k), 0.0)
+        return bloodshot.Camera3D { eye, target: aim, fov_y_deg: blend(34.0, 42.0, k), focus_distance: eye.sub(aim).length() }
+    }
+    let u = part(t, CUT_TRUST, CUT_END - CUT_TRUST)
+    let eye = v(8.0 - 16.0 * u, 12.0 + 2.0 * u, 38.0)
+    bloodshot.Camera3D { eye, target: v(0.0, 12.2 + 2.0 * u, 0.0), fov_y_deg: 40.0, focus_distance: 40.0, lens_radius: 0.04 }
+}
+
+/// `open_s` is how long the shutter stays open: with no blur, a crowd that goes by flickers.
+priv fn crowd_shot(r: Trailer, mut s: bloodshot.Scene3D, t: f32, open_s: f32, key: u64) {
+    s.begin_shutter(crowd_lens(t), crowd_lens(t + open_s), bloodshot.Trace3D { environment: v(0.003, 0.003, 0.0032), bounces: 3u32, ..quality(48u32, key) })
+    s.instance(r.flat, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.003, 0.003, 0.003), roughness: 1.0, base_ior: 1.0 })
+    let pale = v(0.22, 0.22, 0.225)
+    for g in 0..r.crowd.len() {
+        let a = since(t, g)
+        let hop = if a > 0.0 && a < 0.26 { 0.6 * std.f32.sin(a / 0.26 * 3.14159) } else { 0.0 }
+        let paint = if t < CUT_TRUST {
+            if a < 0.0 { pale } else { v(0.80, 0.02, 0.05).lerp(v(0.52, 0.008, 0.02), part(a, 0.0, 0.9)) }
+        } else {
+            // Each message goes by as a bright wave.
+            v(0.95, 0.05, 0.09).lerp(v(0.24, 0.004, 0.011), part(a, 0.0, 0.45))
+        }
+        s.instance(r.crowd[g], bloodshot.Transform3D.at(v(0.0, hop, 0.0)), bloodshot.Material3D { albedo: paint, roughness: 0.75 })
+    }
+    if t > SEND - 0.55 && t < SEND {
+        let fall = (SEND - t) / 0.55
+        s.instance(r.drop, bloodshot.Transform3D.at(v(0.0, 120.0 * fall, 0.0)).scaled(16.0, 19.0, 16.0), blood())
+    }
+    s.directional(r.card, v(0.62, -0.62, -0.30), 1.2, v(3.6, 3.5, 3.45))
+}
+
+// ── 5. The logo ──
+
+priv fn logo_shot(r: Trailer, mut s: bloodshot.Scene3D, t: f32, key: u64) {
+    let u = part(t, CUT_END, FINISH - CUT_END)
+    let eye = v(1.22, 1.15, 6.0 - 0.25 * u)
+    s.begin(bloodshot.Camera3D.photograph(eye, v(1.22, 0.80, 0.0), 5.7, 0.24, 0.48, 0.0), quality(64u32, key))
+    s.instance(r.flat, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.16, 0.002, 0.005), roughness: 0.10, base_ior: 1.4 })
+    let a = t - LAND
+    let squash: f32 = 0.0
+    let y: f32 = 0.0
+    if a < 0.0 {
+        y = 0.5 * 22.0 * a * a + 3.0 * -a
+        squash = -0.10
+    } else {
+        squash = 0.30 * std.f32.exp(-a * 5.5) * std.f32.cos(a * 17.0)
+        // The heart keeps beating, once per second.
+        if a > 1.2 {
+            let b = a - std.f32.floor(a)
+            squash += 0.035 * std.f32.exp(-b * 9.0) * std.f32.sin(b * 26.0)
+        }
+    }
+    let size: f32 = 1.5
+    let wide = size * (1.0 + squash * 0.55)
+    let pose = bloodshot.Transform3D.at(v(0.0, y + 0.004, 0.0)).yaw(0.16).scaled(wide, size * (1.0 - squash), wide)
+    s.instance(r.logo, pose, blood())
+    let up = v(0.0, 1.0, 0.0)
+    let to = v(0.0, 0.7, 0.0)
+    s.area_light(r.card, v(-3.6, 3.4, 2.4), to, up, 1.4, 3.0, v(95.0, 92.0, 90.0))
+    s.area_light(r.card, v(-4.2, 2.0, -2.4), to, up, 0.7, 3.4, v(70.0, 70.0, 74.0))
+    s.area_light(r.card, v(1.5, 4.5, 4.5), to, up, 2.4, 1.2, v(26.0, 25.0, 25.0))
+}
+
+// ── Words ──
+
+/// A title that rises letter by letter. `y` is its baseline. `gone_s` counts from when it leaves.
+priv fn headline(mut view: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, face: bloodshot.FaceTable, text: str, size_pt: f32, x: f32, y: f32, align: f32, ink: ui.Color, since_s: f32, gone_s: f32 = 0.0) {
+    let out = part(gone_s, 0.0, 0.2)
+    if since_s <= 0.0 || out >= 1.0 { return }
+    let left = x - face.advance(text, size_pt) * align
+    for i in 0..text.len() {
+        let c = text[i..i + 1]
+        if c == " " { continue }
+        let w = std.num.max<f32>(since_s - i.to_f32() * 0.008, 0.0) * 17.5
+        let progress = 1.0 - (1.0 + w) * std.f32.exp(-w)
+        bloodshot.draw_masked_rise(mut view, mut st, "$text$i", c, bloodshot.MaskedRiseSpec {
+            x: left + face.edge(text, i, size_pt), y: y - size_pt * BASE - size_pt * 0.3 * out * out, size_pt, face: ANTON
+            ink: ui.Color { a: 1.0 - out, ..ink }, progress, lift_pt: size_pt * 0.9, loose: ui.clamp01((1.0 - progress + out) * 900.0)
+        })
+    }
+}
+
+priv fn note(mut view: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, face: bloodshot.FaceTable, key: str, text: str, x: f32, y: f32, align: f32, size_pt: f32, ink: ui.Color, seen: f32, loose: f32 = 0.0) {
+    if seen <= 0.01 { return }
+    let w = face.advance(text, size_pt)
+    face.draw_text(mut view, mut st, key, text, bloodshot.TextSpec { x: x - w * align, y, size_pt, ink: ui.Color { a: ink.a * seen, ..ink }, loose })
+}
+
+/// A running number in cells of one width, so that it does not shake. `x` is its right edge.
+priv fn number(mut view: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, face: bloodshot.FaceTable, key: str, n: u64, x: f32, y: f32, size_pt: f32, ink: ui.Color, loose: f32) {
+    if ink.a <= 0.01 { return }
+    let text = thousands(n)
+    let at = x
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        let c = text[i..i + 1]
+        let w = cell(face, c, size_pt)
+        at -= w
+        face.draw_text(mut view, mut st, "$key${text.len() - i}", c, bloodshot.TextSpec { x: at + (w - face.advance(c, size_pt)) * 0.5, y, size_pt, ink, loose })
+    }
+}
+
+priv fn cell(face: bloodshot.FaceTable, c: str, size_pt: f32) -> f32 {
+    if c == "," { face.advance(",", size_pt) } else { face.advance("0", size_pt) * 1.02 }
+}
+
+priv fn number_width(face: bloodshot.FaceTable, n: u64, size_pt: f32) -> f32 {
+    let text = thousands(n)
+    let w: f32 = 0.0
+    for i in 0..text.len() { w += cell(face, text[i..i + 1], size_pt) }
+    w
+}
+
+impl bloodshot.Painter for Trailer {
+    fn draw(r: Trailer, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        let t = bloodshot.secs(sample.t_ns)
+        let key = sample.frame
+        view.stack("trailer", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut view =>
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                bloom_threshold: 1.3, bloom_intensity: 0.05, bloom_radius_px: 22.0, vignette: 0.18, star_intensity: 0.0, grain: 0.014
+            }.with_grain_frame(sample.frame, 0))
+            if t < CUT_MEMORY {
+                splash_shot(r, mut stage.scene3d, t, key)
+                headline(mut view, mut stage, r.anton, "100,000 PEOPLE", 84.0, 480.0, 90.0, 0.5, INK, t - 2.0)
+                headline(mut view, mut stage, r.anton, "ONE SERVER", 84.0, 480.0, 184.0, 0.5, RED, t - 2.5)
+            } else if t < CUT_SPEED {
+                glasses_shot(r, mut stage.scene3d, t, key)
+                let lens = glasses_lens(t).finder(stage.canvas.w / stage.canvas.h)
+                headline(mut view, mut stage, r.anton, "MEMORY", 132.0, 480.0, 300.0, 0.5, INK, t - CUT_MEMORY, t - FILL_FROM - 0.1)
+                let wide = part(t, FILL_TO - 0.4, 0.3)
+                for i in 0..r.list.len() {
+                    let x = i.to_f32() * GAP
+                    let mib = r.list[i].mib
+                    let now = std.num.min<f32>(poured(t), mib)
+                    let ink = if i == 0 { RED } else { INK }
+                    if lens.project(v(x, 0.06 + level(now), 0.0), 1.7777778) is .Some(q) {
+                        if t > FILL_FROM && q.v > 0.06 {
+                            // The last glass comes in from the side, and its number with it.
+                            let seen = part(t, FILL_FROM, 0.15) * ui.clamp01((0.965 - q.u) / 0.04)
+                            let n = std.f32.round(now).to_u64()
+                            number(mut view, mut stage, r.anton, "n$i", n, q.u * 960.0 + number_width(r.anton, n, 24.0) * 0.5, q.v * 540.0 - 46.0, 24.0, ui.Color { a: seen, ..ink }, 1.0)
+                        }
+                    }
+                    if lens.project(v(x, 0.0, 0.0), 1.7777778) is .Some(q) {
+                        note(mut view, mut stage, r.mono, "s$i", r.list[i].name, q.u * 960.0, q.v * 540.0 + 16.0, 0.5, 12.5, ink, wide, 1.0)
+                    }
+                }
+                headline(mut view, mut stage, r.anton, "8.7X LESS", 92.0, 44.0, 236.0, 0.0, RED, t - FILL_TO - 0.25)
+                headline(mut view, mut stage, r.anton, "MEMORY THAN", 52.0, 46.0, 300.0, 0.0, INK, t - FILL_TO - 0.5)
+                headline(mut view, mut stage, r.anton, "LARAVEL REVERB", 52.0, 46.0, 360.0, 0.0, INK, t - FILL_TO - 0.6)
+                note(mut view, mut stage, r.mono, "unit", "MiB of memory with 100,000 people connected. Average of 4 runs.", 480.0, 502.0, 0.5, 13.0, INK, part(t, FILL_FROM + 1.9, 0.3))
+            } else if t < CUT_END {
+                crowd_shot(r, mut stage.scene3d, t, stage.shutter_s, key)
+                if t < CUT_TRUST {
+                    headline(mut view, mut stage, r.anton, "ONE MESSAGE", 84.0, 480.0, 130.0, 0.5, INK, t - CUT_SPEED - 0.3, t - SEND + 0.75)
+                    headline(mut view, mut stage, r.anton, "100,000 PEOPLE", 76.0, 480.0, 96.0, 0.5, INK, t - SEND - 0.6)
+                    headline(mut view, mut stage, r.anton, "IN 0.35 SECONDS", 76.0, 480.0, 174.0, 0.5, RED, t - SEND - 0.85)
+                    note(mut view, mut stage, r.mono, "real", "That was real time. Average of 4 runs, over TLS.", 480.0, 186.0, 0.5, 14.0, INK, part(t, SEND + 1.5, 0.25))
+                } else {
+                    // In whole millions: eight digits that all change in every frame would flash.
+                    number(mut view, mut stage, r.anton, "sum", (40.0 * glide(part(t, CUT_TRUST + 0.1, 1.9))).to_u64() * 1_000_000, 480.0 + number_width(r.anton, 40_000_000, 100.0) * 0.5, 26.0, 100.0, INK, 0.0)
+                    note(mut view, mut stage, r.mono, "sent", "messages delivered in the test", 480.0, 158.0, 0.5, 16.0, INK, part(t, CUT_TRUST + 0.2, 0.25))
+                    headline(mut view, mut stage, r.anton, "ZERO LOST", 96.0, 480.0, 276.0, 0.5, RED, t - CUT_TRUST - 2.25)
+                }
+            } else {
+                logo_shot(r, mut stage.scene3d, t, key)
+                headline(mut view, mut stage, r.anton, "BLOODSOCKET", 104.0, 372.0, 268.0, 0.0, INK, t - LAND - 0.5)
+                note(mut view, mut stage, r.mono, "tag", "Real time for your app.", 375.0, 288.0, 0.0, 21.0, INK, part(t, LAND + 1.0, 0.3))
+                note(mut view, mut stage, r.mono, "open", "Open source. Made in Blood.", 375.0, 324.0, 0.0, 14.0, MID, part(t, LAND + 1.5, 0.3))
+            }
+        }
+    }
+}
+
+priv fn face(slot: u8, path: str) -> bloodshot.FaceTable needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    if !bloodshot.register_font_file(path, slot) { fail bloodshot.Error { kind: .Host, detail: "cannot load $path" } }
+    let .Some(t) = bloodshot.FaceTable.measure(slot) else { fail bloodshot.Error { kind: .Host, detail: "cannot measure $path" } }
+    t
+}
+
+priv fn film() -> bloodshot.Scene<Trailer> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let anton = face(ANTON, "assets/fonts/anton.ttf")?
+    let mono = face(MONO, "assets/fonts/ibm-plex-mono-400.ttf")?
+    let g = bloodshot.Geometry3D {}
+    let store = bloodshot.AssetCache.new("target/bloodsocket-data")
+    let splash: Vec<bloodshot.MeshId> = []
+    for f in 0..400u64 {
+        let .Some(m) = store.mesh(bloodshot.CacheKey.new("bloodsocket-splash", 1u32).tag("crown").u64(f).hex())? else { break }
+        splash.push(g.add(move m))
+    }
+    if splash.len() == 0 { fail bloodshot.Error { kind: .Host, detail: "no splash in target/bloodsocket-data: run bloodsocket_splash first" } }
+    let falling: Vec<bloodshot.MeshId> = []
+    for i in 0..ROUNDING { falling.push(g.add(rounding_mesh(i.to_f32() / (ROUNDING - 1).to_f32()))) }
+    let crowd: Vec<bloodshot.MeshId> = []
+    for m in move crowd_meshes() { crowd.push(g.add(move m)) }
+    // The simulated tank is 84 cells of 0.8 mm, and its rim lies flat from here on.
+    let hole: f32 = 84.0 * 0.08 * 0.5 * 0.91
+    let rig = Trailer {
+        anton: move anton, mono: move mono, list: servers(), splash: move splash, crowd: move crowd, falling: move falling
+        card: g.add(bloodshot.Mesh3D.panel()), pool: g.add(pool_mesh(hole)), flat: g.add(pool_mesh(0.0001))
+        drop: g.add(drop_mesh()), logo: g.add(logo_mesh()?), glass: g.add(glass_mesh()), column: g.add(column_mesh())
+        skin: g.add(skin_mesh())
+        stream: g.add(bloodshot.Mesh3D.lathe_profile([p(0.0, 0.0), p(0.03, 0.0), p(0.036, 1.0), p(0.0, 1.0)], bloodshot.LatheOptions { segments: 24u32 }))
+    }
+    let wav = "target/bloodsocket-data/score.wav"
+    bloodshot.write_wav_i16(wav, soundtrack(rig.list))?
+    let seq = bloodshot.Seq.new()
+    let cuts: Vec<u64> = []
+    let names = ["Drop", "Memory", "Speed", "Trust", "Logo"]
+    let starts = [0.0f32, CUT_MEMORY, CUT_SPEED, CUT_TRUST, CUT_END]
+    for i in 0..5u64 {
+        let at = bloodshot.ms((starts[i] * 1000.0).to_u64())
+        seq.seek(at)
+        let _ = seq.beat(names[i])
+        if i > 0 { cuts.push(at) }
+    }
+    let long = bloodshot.ms((FINISH * 1000.0).to_u64())
+    seq.seek(long)
+    bloodshot.Scene<Trailer> {
+        title: "BloodSocket", duration_ns: long, rig: move rig, geometry: move g, cuts: move cuts
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip.single(wav)]
+        fonts: [
+            bloodshot.FontSpec { slot: ANTON, spec: "assets/fonts/anton.ttf" }
+            bloodshot.FontSpec { slot: MONO, spec: "assets/fonts/ibm-plex-mono-400.ttf" }
+        ]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try {
+            let params = bloodshot.FilmParams.parse(std.os.args())?
+            let .Some(opts) = params.finish()? else { return 0u8 }
+            bloodshot.run_scene_cli(film()?, opts)
+        } catch {
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln("$detail"); 1u8 }
+            cli.Usage => 2u8
+        }
+    }
+}

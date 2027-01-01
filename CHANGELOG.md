@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0, 2027-01-01
+
+First version.
+
+- **Pusher protocol**: public, private and presence channels, client events and signed HTTP publishing. Laravel Echo, Pusher JS and Pusher's PHP library work as they are.
+- **Encrypted by itself**: TLS in the server, moved to the kernel where the system allows it. That is what keeps 100,000 connections in 865 MiB.
+- **All or nothing**: a message is accepted whole or refused with a 503, also for several channels or a batch.
+- **Steady under load**: a client that never stops sending does not block the others, connections that do not finish are limited, and a watchdog stops a server that is stuck, so that Docker or systemd starts it again.
+- **One command to start**: `bash up.sh` makes a test certificate and a secret, starts the Docker image and prints the lines for Laravel. There is a systemd unit too.
+- **Laravel integration**: an installer that never overwrites your files, and a [guide](laravel/README.md).
+- **Benchmarks** against Laravel Reverb, Sockudo, Socket.IO and µWebSockets.js, with [method and raw data](benchmarks/README.md).
+
+What is missing is in the [limitations](README.md#limitations).

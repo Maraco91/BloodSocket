@@ -1,0 +1,4 @@
+Package {
+ name: "bloodsocket_trailer"
+ version: "1.0.0"
+}

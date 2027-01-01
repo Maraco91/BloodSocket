@@ -1,0 +1,15 @@
+
+== idle 15:51:26 (1) -> full 15:52:04 (100000); cgroup 456 MiB
+  machine (MemAvailable) 858 MiB; MemFree 910
+   {'AnonPages': 77, 'Slab': 789, 'SReclaimable': 96, 'SUnreclaim': 692, 'PageTables': 1, 'KernelStack': 0, 'Percpu': 0, 'Cached': 7, 'Buffers': 1, 'Shmem': 1}
+   slab MiB: TCP 231, kmalloc-1k 194, sock_inode_cache 79, skbuff_small_head 61, kmalloc-512 49, kmalloc-256 24, skbuff_head_cache 24, kmalloc-64 24, kmalloc-192 20, filp 18, dentry 17, pid 12, lsm_inode_cache 8, anon_vma_chain 6, Acpi-Namespace 4, ep_head 2
+
+== idle 15:52:06 (1) -> full 15:52:45 (100000); cgroup 462 MiB
+  machine (MemAvailable) 857 MiB; MemFree 903
+   {'AnonPages': 77, 'Slab': 791, 'SReclaimable': 96, 'SUnreclaim': 695, 'PageTables': 1, 'KernelStack': 0, 'Percpu': 0, 'Cached': -4, 'Buffers': 0, 'Shmem': 1}
+   slab MiB: TCP 231, kmalloc-1k 194, sock_inode_cache 78, skbuff_small_head 61, kmalloc-512 49, skbuff_head_cache 24, kmalloc-256 24, kmalloc-64 24, kmalloc-192 19, filp 18, dentry 17, pid 12, lsm_inode_cache 8, anon_vma_chain 6, Acpi-Namespace 4, ep_head 2
+
+== idle 15:52:51 (1) -> full 15:53:26 (100001); cgroup 1037 MiB
+  machine (MemAvailable) 971 MiB; MemFree 1076
+   {'AnonPages': 532, 'Slab': 392, 'SReclaimable': 96, 'SUnreclaim': 296, 'PageTables': 6, 'KernelStack': 1, 'Percpu': 0, 'Cached': 111, 'Buffers': 1, 'Shmem': 0}
+   slab MiB: TCP 231, sock_inode_cache 78, filp 18, dentry 17, pid 12, lsm_inode_cache 8, anon_vma_chain 6, Acpi-Namespace 4, ep_head 2, kmalloc-16 1, kmalloc-192 1

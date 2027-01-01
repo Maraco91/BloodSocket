@@ -1,0 +1,64 @@
+import WebSocket from 'ws'
+import {once} from 'node:events'
+import {createHash,createHmac} from 'node:crypto'
+import {strict as assert} from 'node:assert'
+import {lab,until} from './helpers.mjs'
+const {cfg,node,close}=await lab()
+const clients=[]
+try{
+ const {tls}=await node(4)
+ const addr='127.0.0.1:'+tls
+ const endpoint='wss://'+addr+'/app/'+cfg.key+'?protocol=7'
+ const mac=s=>createHmac('sha256',cfg.secret).update(s).digest('hex')
+ for(const [url,origin] of [[endpoint,'https://other.invalid'],[endpoint.replace(cfg.key,'wrong'),'https://demo.test']]){
+   const ws=new WebSocket(url,{origin})
+   await assert.rejects(once(ws,'open'))
+ }
+ const open=async()=>{
+   const ws=new WebSocket(endpoint,{origin:'https://demo.test'})
+   clients.push(ws)
+   const queue=[]
+   ws.on('message',buf=>queue.push(JSON.parse(buf)))
+   const next=async()=>{await until(()=>queue.length>0);return queue.shift()}
+   const send=(event,data)=>ws.send(JSON.stringify({event,data}))
+   const hello=await next()
+   assert.equal(hello.event,'pusher:connection_established')
+   assert(ws._socket.authorized)
+   return {ws,send,next,id:JSON.parse(hello.data).socket_id}
+ }
+ const a=await open(),b=await open()
+ a.send('pusher:ping',{})
+ assert.equal((await a.next()).event,'pusher:pong')
+ for(const channel of ['other','private-encrypted-demo','private-orders.7','presence-demo']){
+   b.send('pusher:subscribe',{channel,auth:cfg.key+':'+mac(a.id+':'+channel)})
+   assert.equal((await b.next()).event,'pusher:error')
+ }
+ console.log('OK WSS, certificate, app key, origin, private signatures bound to socket, ping')
+ const path='/apps/'+cfg.app+'/events'
+ async function post(data,change='',offset=0){
+   const body=JSON.stringify({name:'Tick',channel:'news',data:JSON.stringify(data)})
+   const hash=createHash('md5').update(body).digest('hex')
+   const query='auth_key='+cfg.key+'&auth_timestamp='+(Math.floor(Date.now()/1000)+offset)+'&auth_version=1.0&body_md5='+hash
+   const signature=mac('POST\n'+path+'\n'+query)
+   const res=await fetch('https://'+addr+path+'?'+query+'&auth_signature='+signature,{method:'POST',body:body+change})
+   await res.text()
+   return res.status
+ }
+ const members=await Promise.all(Array.from({length:64},open))
+ for(const m of members)m.send('pusher:subscribe',{channel:'news'})
+ for(const m of members)assert.equal((await m.next()).event,'pusher_internal:subscription_succeeded')
+ assert.equal(await post({},' '),401)
+ assert.equal(await post({},'',-600),401)
+ assert.equal(await post({value:'x'.repeat(10240)}),413)
+ const messages=Array.from({length:12},(_,i)=>({i,value:'à'.repeat(3100)}))
+ for(const m of messages)assert.equal(await post(m),200)
+ for(const m of members)for(const d of messages){
+    const e=await m.next()
+    assert.equal(e.event,'Tick')
+    assert.deepEqual(JSON.parse(e.data),d)
+ }
+ console.log('OK signed HTTPS, modified body, stale timestamp, size limit, 768 ordered UTF-8 deliveries')
+}finally{
+ for(const c of clients)c.terminate()
+ await close()
+}

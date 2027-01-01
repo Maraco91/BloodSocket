@@ -1,0 +1,229 @@
+/// The things in the trailer: the drop, the glasses, the crowd and the pool.
+namespace bloodshot.bloodsocket
+
+pub fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+pub fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+
+/// Outline of the logo's drop, 30 units wide and 42 tall, as radius at a height from its foot.
+/// M16 0 C19 9 31 17 31 27 a15 15 0 0 1-30 0 C1 17 13 9 16 0z
+priv fn drop_outline() -> Vec<bloodshot.Profile3D> {
+    let out: Vec<bloodshot.Profile3D> = []
+    for i in 0..41u64 {
+        let a = i.to_f32() / 40.0 * 1.5707963
+        let (s, c) = std.f32.sin_cos(a)
+        out.push(p(15.0 * s, 15.0 - 15.0 * c))
+    }
+    for i in 1..61u64 {
+        let t = i.to_f32() / 60.0
+        let u = 1.0 - t
+        // From the side (15, 15) to the tip (0, 42).
+        let r = u * u * u * 15.0 + 3.0 * u * u * t * 15.0 + 3.0 * u * t * t * 3.0
+        let y = u * u * u * 15.0 + 3.0 * u * u * t * 25.0 + 3.0 * u * t * t * 33.0 + t * t * t * 42.0
+        out.push(p(r, y))
+    }
+    out
+}
+
+/// The plain drop, one unit tall, standing on its foot.
+pub fn drop_mesh() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    for q in drop_outline() { path.push(p(q.radius / 42.0, q.height / 42.0)) }
+    bloodshot.Mesh3D.lathe(path.view_of(), 160)
+}
+
+pub const ROUNDING: u64 = 31
+
+/// The drop of the first scene, from a tear at 0 to the ball that the simulation starts with at 1.
+/// Centimetres, standing on its foot.
+pub fn rounding_mesh(k: f32) -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    let tear = drop_outline()
+    let soft = k * k * (3.0 - 2.0 * k)
+    for i in 0..tear.len() {
+        let a = if i < 41 { i.to_f32() / 40.0 } else { 1.0 + (i - 40).to_f32() / 60.0 }
+        let (s, c) = std.f32.sin_cos(a * 1.5707963)
+        let radius = if i + 1 == tear.len() { 0.0 } else { blend(tear[i].radius * 0.02, 0.42 * s, soft) }
+        path.push(p(radius, blend(tear[i].height * 0.023, 0.42 - 0.42 * c, soft)))
+    }
+    bloodshot.Mesh3D.lathe(path.view_of(), 128)
+}
+
+/// The logo's drop: the two slots of a socket are cut into its front.
+pub struct Logo { priv outline: Vec<bloodshot.Profile3D> }
+
+impl bloodshot.SdfField for Logo {
+    fn dist(f: Logo, q: bloodshot.V3) -> f32 {
+        let r = std.f32.sqrt(q.x * q.x + q.z * q.z)
+        let best: f32 = 1.0e9
+        let inside = q.y > 0.0 && q.y < 42.0
+        let wall: f32 = 0.0
+        for i in 1..f.outline.len() {
+            let a = f.outline[i - 1]
+            let b = f.outline[i]
+            let ex = b.radius - a.radius
+            let ey = b.height - a.height
+            let t = ui.clamp01(((r - a.radius) * ex + (q.y - a.height) * ey) / (ex * ex + ey * ey))
+            let dx = r - (a.radius + ex * t)
+            let dy = q.y - (a.height + ey * t)
+            best = std.num.min<f32>(best, dx * dx + dy * dy)
+            if q.y >= a.height && q.y < b.height {
+                wall = a.radius + ex * (q.y - a.height) / ey
+            }
+        }
+        let d = std.f32.sqrt(best)
+        if inside && r < wall { d = -d }
+        // Slots 4 wide and 10 tall, at the logo's own places.
+        for side in [-5.0f32, 5.0f32] {
+            let slot = bloodshot.sdf_round_box(q.sub(v(side, 16.0, 15.0)), v(1.9, 4.9, 6.5), 0.7)
+            d = bloodshot.sdf_smax_quad(d, -slot, 0.5)
+        }
+        d
+    }
+}
+
+pub fn logo_mesh() -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let made = bloodshot.sdf_mesh_field(Logo { outline: drop_outline() }, bloodshot.SdfGrid {
+        min: v(-17.0, -2.0, -17.0), max: v(17.0, 44.0, 17.0), nx: 204u32, ny: 276u32, nz: 204u32
+    })?
+    let m = move made.mesh
+    for i in 0..m.positions.len() { m.positions[i] = m.positions[i].mul(1.0 / 42.0) }
+    m
+}
+
+pub const GLASS_H: f32 = 4.2
+pub const LIQUID_R: f32 = 0.315
+
+pub fn glass_mesh() -> bloodshot.Mesh3D {
+    let h = GLASS_H
+    // One thin wall, open at the top.
+    bloodshot.Mesh3D.lathe_profile([
+        p(0.0, 0.012), p(0.30, 0.012), p(0.33, 0.02), p(0.35, 0.045), p(0.356, 0.09), p(0.356, h - 0.03), p(0.362, h)
+    ], bloodshot.LatheOptions { segments: 128u32, crease_deg: 40.0 })
+}
+
+/// A column one unit tall, to be stretched to its level. The curved skin on top is apart.
+pub fn column_mesh() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe_profile([p(0.0, 0.0), p(LIQUID_R, 0.0), p(LIQUID_R, 1.0)], bloodshot.LatheOptions { segments: 128u32 })
+}
+
+pub fn skin_mesh() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = [p(LIQUID_R, -0.02)]
+    for i in 0..13u64 {
+        let u = 1.0 - i.to_f32() / 12.0
+        let rise = 0.03 * std.f32.exp(-(1.0 - u) * 9.0)
+        path.push(p(LIQUID_R * u, rise))
+    }
+    bloodshot.Mesh3D.lathe(path.view_of(), 128)
+}
+
+/// A flat surface with a round hole, where the simulated splash goes. Radius 400.
+pub fn pool_mesh(hole: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let n: u64 = 256
+    let rings: [f32; 4] = [hole, hole * 2.0, hole * 8.0, 400.0]
+    for r in rings {
+        for i in 0..n {
+            let (s, c) = std.f32.sin_cos(i.to_f32() / n.to_f32() * 6.2831853)
+            m.vertex(v(r * c, 0.0, r * s), v(0.0, 1.0, 0.0), 0.0, 0.0)
+        }
+    }
+    for k in 0..3u64 {
+        for i in 0..n {
+            let a = k * n + i
+            let b = k * n + (i + 1) % n
+            m.triangle(a, b, b + n)
+            m.triangle(a, b + n, a + n)
+        }
+    }
+    m
+}
+
+priv fn person_mesh(fine: bool) -> bloodshot.Mesh3D {
+    let path: [bloodshot.Profile3D; 8] = [
+        p(0.0, 0.0), p(0.17, 0.0), p(0.185, 0.35), p(0.235, 0.95), p(0.25, 1.2), p(0.2, 1.36), p(0.09, 1.43), p(0.0, 1.44)
+    ]
+    let m = bloodshot.Mesh3D.lathe(path, if fine { 14 } else { 6 })
+    m.push_mesh(bloodshot.Mesh3D.icosphere(0.165, if fine { 2u32 } else { 1u32 }), bloodshot.Transform3D.at(v(0.0, 1.6, 0.0)))
+    m
+}
+
+pub const PEOPLE: u64 = 100_000
+pub const GROUPS: u64 = 240
+pub const SPACING: f32 = 0.42
+
+/// Repeatable noise in 0..1.
+@overflow(wrap)
+pub fn chance(i: u64, salt: u32) -> f32 {
+    let h: u32 = (i.to_u32() * 2654435761u32) ^ (salt * 374761393u32)
+    h = (h ^ (h >> 15u32)) * 2246822519u32
+    h = (h ^ (h >> 13u32)) * 3266489917u32
+    h = h ^ (h >> 16u32)
+    (h >> 8u32).to_f32() / 16777216.0
+}
+
+/// Where everybody stands: a full round square, no two people in the same place.
+priv fn places() -> Vec<bloodshot.V3> {
+    let at: Vec<bloodshot.V3> = []
+    for i in 0..PEOPLE {
+        let r = SPACING * std.f32.sqrt(i.to_f32() + 9.0) + (chance(i, 1u32) - 0.5) * 1.1
+        let a = i.to_f32() * 2.3999632 + (chance(i, 2u32) - 0.5) * 1.1 / (1.0 + r)
+        let (s, c) = std.f32.sin_cos(a)
+        at.push(v(r * c, 0.0, r * s))
+    }
+    // Neighbours closer than an arm push each other away.
+    let room: f32 = 0.68
+    let side: u64 = 400
+    let none = PEOPLE
+    for _ in 0..10u64 {
+        let first: Vec<u64> = Vec.filled(side * side, none)
+        let next: Vec<u64> = Vec.filled(PEOPLE, none)
+        for i in 0..PEOPLE {
+            let k = cell_of(at[i], room, side)
+            next[i] = first[k]
+            first[k] = i
+        }
+        for i in 0..PEOPLE {
+            let q = at[i]
+            let k = cell_of(q, room, side)
+            let push = v(0.0, 0.0, 0.0)
+            for row in 0..3u64 {
+                for col in 0..3u64 {
+                    let j = first[k + row * side + col - side - 1]
+                    while j != none {
+                        if j != i {
+                            let gap = q.sub(at[j])
+                            let d = gap.length()
+                            if d < room && d > 0.0001 { push = push.add(gap.mul((room - d) / d * 0.5)) }
+                        }
+                        j = next[j]
+                    }
+                }
+            }
+            at[i] = q.add(push)
+        }
+    }
+    at
+}
+
+priv fn cell_of(q: bloodshot.V3, room: f32, side: u64) -> u64 {
+    let half = side.to_f32() * 0.5
+    let x = std.num.clamp<f32>(q.x / room + half, 1.0, side.to_f32() - 2.0).to_u64()
+    let z = std.num.clamp<f32>(q.z / room + half, 1.0, side.to_f32() - 2.0).to_u64()
+    z * side + x
+}
+
+/// Exactly 100,000 people, in groups by when the message reaches them.
+pub fn crowd_meshes() -> Vec<bloodshot.Mesh3D> {
+    let near = person_mesh(true)
+    let far = person_mesh(false)
+    let groups: Vec<bloodshot.Mesh3D> = []
+    for _ in 0..GROUPS { groups.push(bloodshot.Mesh3D {}) }
+    let at = places()
+    for i in 0..PEOPLE {
+        let size = 0.9 + 0.2 * chance(i, 3u32)
+        let rank = i.to_f32() + (chance(i, 4u32) - 0.5) * 2600.0
+        let g = (std.num.clamp<f32>(rank / PEOPLE.to_f32(), 0.0, 0.99999) * GROUPS.to_f32()).to_u64()
+        groups[g].push_mesh(if i < 9000 { near } else { far }, bloodshot.Transform3D.at(at[i]).scaled(size, size, size))
+    }
+    groups
+}

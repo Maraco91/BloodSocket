@@ -1,0 +1,13 @@
+# The same bytes on every system: the shell scripts run on Linux, also from a Windows checkout.
+* text=auto eol=lf
+bin/bloodsocket binary
+bin/launcher binary
+# Raw measurements keep their own line endings
+benchmarks/results/raw/* -text
+benchmarks/results/network/** -text
+# Left out of the language statistics
+tests/** -linguist-detectable
+benchmarks/** -linguist-detectable
+website/** linguist-documentation
+brand/** linguist-documentation
+trailer/** linguist-documentation

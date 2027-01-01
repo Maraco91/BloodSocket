@@ -1,0 +1,29 @@
+{
+  "name": "bloodsocket",
+  "version": "0.1.0",
+  "description": "A Pusher-compatible WebSocket server written in Blood and C. This file is for its tests.",
+  "homepage": "https://github.com/Maraco91/bloodsocket",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Maraco91/bloodsocket.git"
+  },
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bash tests/run.sh protocol && bash tests/run.sh stability",
+    "test:protocol": "bash tests/run.sh protocol",
+    "test:stability": "bash tests/run.sh stability",
+    "test:native": "bash tests/native/run.sh",
+    "test:docker": "bash tests/run.sh docker",
+    "test:laravel": "bash tests/run.sh laravel"
+  },
+  "devDependencies": {
+    "laravel-echo": "2.6.5",
+    "pusher-js": "8.6.0",
+    "ws": "8.23.4"
+  }
+}

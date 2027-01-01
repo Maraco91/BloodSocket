@@ -1,0 +1,22 @@
+# Settings are in .env, which up.sh makes. Certificates are in certs/.
+name: bloodsocket
+services:
+  bloodsocket:
+    build: .
+    image: bloodsocket
+    container_name: bloodsocket
+    user: ${BS_USER:?Run "bash up.sh" first}
+    ports:
+      - '${BS_LISTEN:?Run "bash up.sh" first}:8443'
+    env_file: .env
+    environment:
+      # Inside the container. The address on the host is BS_LISTEN.
+      BS_HOST: 0.0.0.0
+      BS_PORT: 8443
+      BS_TLS_CERT: /certs/fullchain.pem
+      BS_TLS_KEY: /certs/privkey.pem
+    volumes: ["./certs:/certs:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
