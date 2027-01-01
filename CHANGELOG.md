@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0, 2027-01-01
 
 - **Certificate renewal without a restart**: put the new files in place of the old ones. New connections get the new certificate and nobody is disconnected. With systemd, install the new unit and give the files the permissions in [Going online](docs/deployment.md#with-systemd).
 - **A page that is missing from `BS_ORIGINS` is easy to find**: it gets a 403 instead of a closed connection, and the log says which address was refused.
