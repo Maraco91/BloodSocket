@@ -1,6 +1,6 @@
 {
   "name": "bloodsocket",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Pusher-compatible WebSocket server written in Blood and C. This file is for its tests.",
   "homepage": "https://github.com/Maraco91/bloodsocket",
   "repository": {
