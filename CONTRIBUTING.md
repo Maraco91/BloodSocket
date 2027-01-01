@@ -30,6 +30,8 @@ It checks the Blood code, runs the unit tests and writes `bin/bloodsocket`, `bin
 
 The two programs are in the repository so that the server starts without the Blood compiler, a 136 MB download. You do not have to trust them: at every change GitHub builds them again from the source and compares them. On Ubuntu 24.04, with Blood 0.0.30, LLVM 20 (`libllvm20`), Clang 18.1.3, GCC 13.3.0 and the headers of OpenSSL 3.0.13, a rebuild gives the same bytes. Only the compiler's own version stamp may differ.
 
+`up.sh` starts the published image. To try your own programs with it, run `docker compose build` first.
+
 ## Test
 
 The tests need Node.js 22, the OpenSSL command line tool and a hard limit of at least 300,000 open files (`ulimit -Hn`):

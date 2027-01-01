@@ -1,0 +1,56 @@
+name: Image
+
+# Publishes the Docker image of the newest version, after its test. Again every
+# Monday, because Debian's security updates come only with a new build.
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    if: github.repository == 'Maraco91/bloodsocket'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the newest version
+        run: |
+          tag=$(git tag | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          git checkout -q "$tag"
+          [[ $tag == "v$(jq -r .version package.json)" ]]
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Build and test
+        run: |
+          sudo modprobe tls
+          sudo prlimit --pid $$ --nofile=300000:300000
+          npm run test:docker
+      - name: Publish the image that passed
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          for name in "$VERSION" latest; do
+            docker tag bloodsocket:test "ghcr.io/maraco91/bloodsocket:$name"
+            docker push -q "ghcr.io/maraco91/bloodsocket:$name"
+          done

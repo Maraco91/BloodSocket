@@ -9,6 +9,7 @@
 - **Encrypted channels**: `private-encrypted-*` channels work, with Echo's `encryptedPrivate()`. The server cannot read their data. See the [Laravel guide](laravel/README.md#encrypted-channels).
 - **A limit of connections per IP address**: `BS_PER_IP`, off by default.
 - **Metrics for Prometheus**: `GET /metrics`, off until `BS_METRICS_TOKEN` is set. See [Metrics](docs/deployment.md#metrics).
+- **Docker image ready to use**: `up.sh` downloads `ghcr.io/maraco91/bloodsocket` instead of building it.
 - **A stop or a restart loses no accepted event**: the server delivers them before it closes its clients, and spreads the closing over a second. After a frozen worker the service is back about 2 seconds sooner.
 
 ## 0.1.1, 2027-01-01

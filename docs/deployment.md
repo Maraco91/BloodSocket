@@ -8,6 +8,12 @@ Put your own `fullchain.pem` and `privkey.pem` in `certs/`, readable by the user
 
 Then, in your Laravel app, paste the new lines that `up.sh` prints, remove `BLOOD_CA` and build the assets again.
 
+`compose.yaml` and `up.sh` are all that a server needs. The image of each version is on GitHub, and it is built from `bin/` only when it cannot be downloaded. GitHub builds it again every Monday with Debian's security updates. To get them:
+
+```bash
+docker compose pull && bash up.sh
+```
+
 The container in `compose.yaml` is read-only, has no capabilities and runs as an unprivileged user. If a worker dies the container exits and the restart policy brings it back.
 
 ## Renewing the certificate

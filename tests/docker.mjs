@@ -5,12 +5,15 @@ import {createHash,createHmac,randomBytes} from 'node:crypto'
 import {strict as assert} from 'node:assert'
 import {setTimeout as delay} from 'node:timers/promises'
 import {dirname} from 'node:path'
+import {readFileSync} from 'node:fs'
 import {request} from 'node:https'
 import WebSocket from 'ws'
 
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore','pipe','inherit']}).trim()
 const image='bloodsocket:test',secret=randomBytes(32).toString('hex'),certs=dirname(process.env.BS_TLS_CERT)
 const mac=text=>createHmac('sha256',secret).update(text).digest('hex')
+const {version}=JSON.parse(readFileSync('package.json','utf8'))
+assert.equal(readFileSync('compose.yaml','utf8').match(/image: (.*)/)[1],'ghcr.io/maraco91/bloodsocket:'+version)
 docker('build','-q','-t',image,'.')
 const id=docker('run','-d','--restart','on-failure','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
   '--user',process.getuid()+':'+process.getgid(),'-v',certs+':/certs:ro','-p','127.0.0.1::8443',
@@ -49,6 +52,7 @@ try{
   let port=await healthy()
   const before=received(0),clients=await deliver(port,100),compact=received(0)-before
   assert(compact>=100,`only ${compact} sockets of 100 receive through kTLS`)
+  assert(docker('logs',id).includes('BloodSocket '+version))
   assert.equal(docker('exec',id,'cat','/proc/1/comm'),'launcher')
   assert.match(docker('exec',id,'cat','/proc/1/status'),/CapEff:\s+0+\n/)
   clients.forEach(c=>c.terminate())

@@ -51,8 +51,7 @@ fi
 [[ -e certs/fullchain.pem && -e certs/privkey.pem ]] || fail 'certs/ needs both fullchain.pem and privkey.pem.'
 openssl x509 -in certs/fullchain.pem -noout -checkend 0 >/dev/null || fail 'The certificate in certs/ has expired.'
 
-echo 'Building and starting. The first time takes a little longer.'
-docker compose --progress quiet build
+echo 'Starting. The first time takes a little longer.'
 value(){ sed -n "s/^$1=//p" .env | tail -1; }
 listen=$(value BS_LISTEN) port=${listen##*:}
 docker compose --progress quiet up -d --wait || {

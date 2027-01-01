@@ -1,6 +1,8 @@
 # Runs the binaries of this package. Debian 13 has OpenSSL 3.5, which hands both
 # TLS directions to the kernel: the compact profile needs that.
 FROM debian:trixie-slim
+LABEL org.opencontainers.image.source=https://github.com/Maraco91/bloodsocket \
+      org.opencontainers.image.description="Pusher-compatible WebSocket server"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libssl3t64 openssl \
  && rm -rf /var/lib/apt/lists/*
