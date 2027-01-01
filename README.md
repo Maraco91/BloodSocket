@@ -8,7 +8,10 @@ Real time for your app, with Laravel or any other backend.
 
 [Website](https://maraco91.github.io/BloodSocket/) · [Quick start](#quick-start) · [Laravel](laravel/README.md) · [Documentation](#documentation) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
 
-[![Tests](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Maraco91/bloodsocket/actions/workflows/tests.yml)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Maraco91/BloodSocket/tests.yml?branch=main&label=tests)](https://github.com/Maraco91/BloodSocket/actions/workflows/tests.yml)
+[![Latest release](https://img.shields.io/github/v/release/Maraco91/BloodSocket?label=release&color=dc1f3a)](https://github.com/Maraco91/BloodSocket/releases/latest)
+[![Version of Blood](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FMaraco91%2FBloodSocket%2Fmain%2F.github%2Fworkflows%2Ftests.yml&search=blood-(%5B0-9.%5D%2B)-linux&replace=%241&label=Blood&color=dc1f3a)](https://github.com/anomalyco/blood)
+[![MIT license](https://img.shields.io/github/license/Maraco91/BloodSocket?label=license&color=dc1f3a)](LICENSE)
 
 <a href="trailer/README.md"><picture><source srcset="trailer/preview.avif" type="image/avif"><img src="trailer/poster.jpg" width="800" alt="The trailer: a drop of blood falls, five glasses fill with the memory that each server takes, and one message turns a crowd of 100,000 people red in 0.35 seconds."></picture></a>
 
