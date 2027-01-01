@@ -18,7 +18,7 @@
 // picks the counters, so nobody can aim at those of somebody else. No locks, and the
 // same memory for one address or a million.
 static _Atomic uint32_t (*rows)[IP_COLUMNS];
-static uint64_t marks[MAXFD]; // the counters of each connection, 0 when it has none
+static uint64_t *marks; // the counters of each connection, 0 when it has none
 static const char *secret;
 static int limit;
 
@@ -26,10 +26,12 @@ int ip_init(void) {
     limit = bs_setting("BS_PER_IP", 0, 0, MAXFD);
     secret = getenv("BS_APP_SECRET");
     if (!limit) return 1;
+    // Not a static array: even unused, it moves the others to where Linux gives 2 MiB at a time.
+    marks = calloc(MAXFD, sizeof *marks);
     int shared = getenv("BS_RING_ID") != NULL;
     rows = mmap(NULL, IP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED | (shared ? 0 : MAP_ANONYMOUS), shared ? 3 : -1,
                 shared ? IP_AT : 0);
-    return rows != MAP_FAILED;
+    return marks && rows != MAP_FAILED;
 }
 
 // IPv4, or the first half of IPv6, which is what one customer gets. 0 for this computer:
@@ -60,7 +62,7 @@ static int address(int fd, unsigned char who[16], char text[INET6_ADDRSTRLEN]) {
 static _Atomic uint32_t *counter(uint64_t mark, int row) { return &rows[row][(mark >> (16 * row)) % IP_COLUMNS]; }
 
 void ip_leave(int fd) {
-    if (!marks[fd]) return; // without a limit nothing is written, and the array takes no memory
+    if (!limit || !marks[fd]) return;
     for (int i = 0; i < IP_ROWS; i++)
         atomic_fetch_sub_explicit(counter(marks[fd], i), 1, memory_order_relaxed);
     marks[fd] = 0;
