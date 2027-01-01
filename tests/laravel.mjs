@@ -19,7 +19,7 @@ try{
     ...process.env,LAB_TOKEN:token,APP_ENV:'testing',APP_DEBUG:'false',APP_KEY:'base64:'+randomBytes(32).toString('base64'),
     LOG_CHANNEL:'stderr',SESSION_DRIVER:'array',CACHE_STORE:'array',BROADCAST_CONNECTION:'bloodsocket',
     QUEUE_CONNECTION:'sync',BLOOD_APP_ID:cfg.app,BLOOD_APP_KEY:cfg.key,BLOOD_APP_SECRET:cfg.secret,
-    BLOOD_HOST:'127.0.0.1',BLOOD_PORT:String(b.tls)
+    BLOOD_HOST:'127.0.0.1',BLOOD_PORT:String(b.tls),BLOOD_ENCRYPTION_KEY:randomBytes(32).toString('base64')
   }})
   await once(php,'spawn')
   for(let i=0;;i++){
@@ -34,6 +34,7 @@ try{
   const authorize=(uid,id,ch)=>post(uid,'/broadcasting/auth',{socket_id:id,channel_name:ch})
   assert.equal((await authorize(8,'123.234','private-orders.7')).status,403)
   assert.equal((await authorize(7,'123.234','presence-room.9')).status,403)
+  assert.equal((await authorize(8,'123.234','private-encrypted-orders.7')).status,403)
   console.log('OK Laravel policies reject a foreign order and a forbidden room')
   function open(uid,host){
     const c=createEcho({key:cfg.key,host:'localhost',port:host.tls,withoutInterceptors:true,authorization:{
@@ -71,7 +72,10 @@ try{
     .listen('.Alert',e=>privateBatch.push(e.seq))
   tab.private('orders.7').subscribed(()=>ready.push(2)).listen('.OrderReady',e=>orders.push(['tab',e.order]))
   alice.channel('news').subscribed(()=>ready.push(3)).listen('.Alert',e=>news.push(e.seq))
-  await until(()=>ready.length===3)
+  const secrets=[],wire=[]
+  alice.encryptedPrivate('orders.7').subscribed(()=>ready.push(4)).listen('.Secret',e=>secrets.push(e.pin))
+  alice.connector.pusher.connection.bind('message',m=>{if(m.event==='Secret')wire.push(m)})
+  await until(()=>ready.length===4)
   const result=await post(7,'/emit',{}, {'X-Socket-ID':alice.socketId()})
   assert.equal(result.status,200)
   console.log('PHP versions',await result.json())
@@ -84,6 +88,11 @@ try{
   assert.deepEqual(room,[1])
   assert.deepEqual(privateBatch,[3])
   assert.deepEqual(self,[])
+  await until(()=>secrets.length===1)
+  assert.deepEqual(secrets,['swordfish'])
+  assert.deepEqual(Object.keys(wire[0].data).sort(),['ciphertext','nonce'])
+  assert(wire.length===1&&!JSON.stringify(wire).includes('swordfish'),'the secret was sent in clear')
+  console.log('OK encrypted channel: Laravel encrypts, the server sees no data, Echo decrypts')
   console.log('OK ShouldBroadcastNow, toOthers, HTTPS multi-channel + triggerBatch, leaving, no self-echo')
   probe=new WebSocket('wss://127.0.0.1:'+a.tls+'/app/'+cfg.key)
   const id=JSON.parse(JSON.parse((await once(probe,'message'))[0]).data).socket_id

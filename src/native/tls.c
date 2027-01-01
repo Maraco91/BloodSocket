@@ -2,6 +2,7 @@
 #include "internal.h"
 #include "shared_memory.h"
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <linux/tls.h>
 #include <errno.h>
 #include <openssl/ssl.h>
@@ -9,15 +10,16 @@
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/signalfd.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 #include <signal.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#define MAXFD 300000
 
 // AES-GCM protects about 2^24.5 full records with one key (RFC 8446, 5.5) and
 // kTLS sockets never update theirs. Each one gets its own allowance between
@@ -34,8 +36,14 @@ static struct Session {
     unsigned char done, tx, rx, blocked;
 } sessions[MAXFD];
 
-static const char *secret;
+static const char *secret, *cert, *key;
 static int timer;
+
+// Differs after either file is written, replaced or given other permissions.
+static struct Files {
+    struct timespec changed[2];
+    ino_t inode[2];
+} seen;
 
 uint16_t bs_port(void) {
     const char *s = getenv("BS_PORT");
@@ -56,10 +64,70 @@ uint64_t bs_random(void) {
     return n;
 }
 
+static struct Files look(void) {
+    const char *paths[2] = {cert, key};
+    struct Files f = {0};
+    for (int i = 0; i < 2; i++) {
+        struct stat s;
+        if (stat(paths[i], &s)) continue;
+        f.changed[i] = s.st_ctim;
+        f.inode[i] = s.st_ino;
+    }
+    return f;
+}
+
+static SSL_CTX *load(void) {
+    SSL_CTX *c = SSL_CTX_new(TLS_server_method());
+    if (!c || !SSL_CTX_set_min_proto_version(c, TLS1_2_VERSION) ||
+        SSL_CTX_use_certificate_chain_file(c, cert) != 1 ||
+        SSL_CTX_use_PrivateKey_file(c, key, SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(c) != 1) {
+        SSL_CTX_free(c);
+        return NULL;
+    }
+    SSL_CTX_set_mode(c, SSL_MODE_RELEASE_BUFFERS | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    SSL_CTX_set_options(c, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
+    SSL_CTX_set_session_cache_mode(c, SSL_SESS_CACHE_OFF);
+    SSL_CTX_set_num_tickets(c, 0);
+    if (use_ktls) SSL_CTX_set_options(c, SSL_OP_ENABLE_KTLS);
+    return c;
+}
+
+// Once a second: new connections get the certificate that is on disk now. A renewal
+// writes two files, so wait until they stay the same. If they cannot be used, keep
+// the old ones and try again every minute. Open connections keep their own context.
+static void renew(void) {
+    static int wait, failed;
+    struct Files now = look();
+    if (memcmp(&now, &seen, sizeof now)) {
+        seen = now;
+        wait = 2;
+        failed = 0;
+        return;
+    }
+    if (!wait || --wait) return;
+    int speaks = bs_setting("BS_RING_ID", 0, 0, 15) == 0; // one line, not one per worker
+    ERR_clear_error();
+    SSL_CTX *fresh = load();
+    if (fresh) {
+        SSL_CTX_free(ctx);
+        ctx = fresh;
+        if (speaks) fputs("certificate renewed\n", stderr);
+        return;
+    }
+    if (speaks && !failed) {
+        fputs("new certificate refused, still using the old one\n", stderr);
+        ERR_print_errors_fp(stderr);
+    }
+    ERR_clear_error();
+    failed = 1;
+    wait = 60;
+}
+
 int32_t bs_init(void) {
     signal(SIGPIPE, SIG_IGN);
     secret = getenv("BS_APP_SECRET");
-    const char *cert = getenv("BS_TLS_CERT"), *key = getenv("BS_TLS_KEY");
+    cert = getenv("BS_TLS_CERT");
+    key = getenv("BS_TLS_KEY");
     if (!secret || strlen(secret) < 32 || !key || !cert || !bs_port()) return -1;
     const char *offload = getenv("BS_KTLS");
     compact = getenv("BS_COMPACT") && !strcmp(getenv("BS_COMPACT"), "1");
@@ -68,20 +136,14 @@ int32_t bs_init(void) {
     if (use_ktls && offload && !require_tx && strcmp(offload, "auto")) return -1;
     allowance = bs_setting("BS_RECORDS", RECORDS, 1000, RECORDS);
 
-    ctx = SSL_CTX_new(TLS_server_method());
-    if (!ctx || !SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) ||
-        SSL_CTX_use_certificate_chain_file(ctx, cert) != 1 ||
-        SSL_CTX_use_PrivateKey_file(ctx, key, SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(ctx) != 1) {
+    seen = look();
+    ctx = load();
+    if (!ctx) {
         ERR_print_errors_fp(stderr);
         return -1;
     }
-    SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-    SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
-    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
-    SSL_CTX_set_num_tickets(ctx, 0);
-    if (use_ktls) SSL_CTX_set_options(ctx, SSL_OP_ENABLE_KTLS);
     depth = ur_init();
-    if (depth <= 0) return -1;
+    if (depth <= 0 || !ip_init() || !metrics_init()) return -1;
     timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     struct itimerspec ts = {{1, 0}, {1, 0}};
     if (timer < 0 || timerfd_settime(timer, 0, &ts, NULL)) return -1;
@@ -91,19 +153,36 @@ int32_t bs_init(void) {
 int32_t bs_tick(void) {
     uint64_t n;
     bs_beat();
-    return read(timer, &n, 8) == 8;
+    if (read(timer, &n, 8) != 8) return 0;
+    renew();
+    return 1;
 }
+
+// Becomes readable when the launcher, systemd or Ctrl-C asks to stop.
+int32_t bs_stop(void) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGINT);
+    return sigprocmask(SIG_BLOCK, &set, NULL) ? -1 : signalfd(-1, &set, SFD_CLOEXEC);
+}
+
+// Refuses new connections from now on. The open ones stay.
+int32_t bs_shut(int32_t listener) { return shutdown(listener, SHUT_RD); }
 
 uint64_t bs_depth(void) { return depth; }
 
+// 1 when done, -1 when its IP address has too many connections, 0 for anything else.
 int32_t bs_attach(int fd) {
     if (fd < 0 || fd >= MAXFD || sessions[fd].done || sessions[fd].ssl) return 0;
+    if (!ip_enter(fd)) return -1;
     int on = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 
     SSL *s = SSL_new(ctx);
     if (!s || SSL_set_fd(s, fd) != 1) {
         SSL_free(s);
+        ip_leave(fd);
         return 0;
     }
     SSL_set_accept_state(s);
@@ -157,6 +236,9 @@ uint64_t bs_pending(void) {
     return n < 16 ? 16 : n;
 }
 
+// Seconds without a word from a client before it is disconnected.
+uint64_t bs_silence(void) { return bs_setting("BS_SILENCE", 90, 30, 3600); }
+
 // Optional short-lived TLS 1.3 data sockets only. Both offload directions
 // must be active. Keep OpenSSL for HTTPS, partial offload and pending bytes.
 int32_t bs_compact(int fd) {
@@ -194,6 +276,7 @@ static void notify_close(int fd) {
 
 int32_t bs_detach(int fd) {
     struct Session *p = &sessions[fd];
+    ip_leave(fd);
     if (p->done) {
         if (p->tx && !ur_detach(fd)) abort();
         fast->tx -= p->tx;

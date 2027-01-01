@@ -34,9 +34,11 @@ export async function lab(){
     await Promise.all([...children].map(stopOne))
   }
   async function start(cmd,args,env,match){
-    const p=spawn(cmd,args,{env,stdio:['ignore','pipe','inherit']})
+    const p=spawn(cmd,args,{env,stdio:['ignore','pipe','pipe']})
     children.add(p)
     let output=''
+    p.log=''
+    p.stderr.on('data',v=>{p.log+=v;process.stderr.write(v)})
     p.on('error',e=>{output=e.message})
     p.on('exit',()=>children.delete(p))
     p.stdout.on('data',v=>{output+=v})
@@ -57,7 +59,7 @@ export async function lab(){
         if(i>100||p.exitCode!==null)throw Error('health check failed')
         await delay(50)
       }
-      return {tls,pid:p.pid,process:p,stop:()=>stopOne(p)}
+      return {tls,pid:p.pid,process:p,log:()=>p.log,stop:()=>stopOne(p)}
     }
     return {cfg,node,close}
   }catch(e){await close();throw e}

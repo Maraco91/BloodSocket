@@ -1,17 +1,17 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener
+//   bash tests/run.sh stability atomic payload listener certificate address stop metrics
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
 import {request} from 'node:https'
 import {once} from 'node:events'
-import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {execFileSync,spawn} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
 import {setDefaultResultOrder} from 'node:dns'
-import {tmpdir} from 'node:os'
+import {networkInterfaces,tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {strict as assert} from 'node:assert'
@@ -72,6 +72,13 @@ async function publish(port,n,parallel){
     while(left-->0){const r=await post(port,'Tick','news');seen[r]=(seen[r]??0)+1}
   }))
   return seen
+}
+// GET /metrics as an object, for servers started with BS_METRICS_TOKEN set to this token.
+const token='test-token-of-24-letters'
+const page=(port,authorization)=>fetch(`https://127.0.0.1:${port}/metrics`,{headers:authorization?{authorization}:{}})
+async function numbers(port){
+  const lines=(await (await page(port,'Bearer '+token)).text()).split('\n').filter(l=>l&&l[0]!=='#')
+  return Object.fromEntries(lines.map(l=>[l.slice('bloodsocket_'.length,l.lastIndexOf(' ')),+l.split(' ').at(-1)]))
 }
 async function open(port){
   const ws=new WebSocket('wss://127.0.0.1:'+port+'/app/'+cfg.key,{origin:'https://demo.test'})
@@ -323,7 +330,7 @@ const tests={
   },
   // Connections that never finish give way. A storm of real clients does not.
   async unfinished(){
-    const {tls:port,pid,stop}=await node(1,{BS_PENDING:'64'})
+    const {tls:port,pid,stop}=await node(1,{BS_PENDING:'64',BS_METRICS_TOKEN:token})
     const silent=Array.from({length:400},()=>tcp(port,'127.0.0.1').on('error',()=>{}))
     await delay(300)
     const body=JSON.stringify({name:'Slow',channel:'news',data:'{}'}),start=performance.now()
@@ -340,6 +347,7 @@ const tests={
     assert(storm.every(c=>!c.closed))
     slow.socket.write(body)
     assert.equal(await slow.status(),200)
+    assert((await numbers(port))['refused_connections_total{reason="pending"}']>=400-64)
     await stop()
     return `new client in after ${(waited/1000).toFixed(1)} s behind 400 silent connections and 64 places, 300 real clients at once, slow signed upload kept`
   },
@@ -384,33 +392,181 @@ const tests={
     return `closed with 4200 after ${Math.min(...counts)}-${Math.max(...counts)} ordered messages, Echo came back by itself`
   },
   // Pusher JS sends no pings while events arrive, so a client that only listens is
-  // silent for good. It must stay, and one that answers nothing at all must go.
-  // The server's clock runs 20 times as fast: 300 seconds of silence are 15 here.
+  // silent for good. It must stay, and one that answers nothing must leave its room.
   async listener(){
-    const dir=mkdtempSync(tmpdir()+'/bloodsocket-'),clock=dir+'/clock.so'
-    try{
-      execFileSync('cc',['-shared','-fPIC','-O2',fileURLToPath(new URL('fast_clock.c',import.meta.url)),'-o',clock])
-      const {tls:port,stop}=await node(2,{LD_PRELOAD:clock})
-      const echo=official(port,'a'),heard=[],talker=await open(port),dead=await raw(port)
-      dead.socket.write('GET /app/'+cfg.key+' HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n')
-      assert.equal(await dead.status(),101)
-      let ready=false
-      echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
-      talker.join('private-orders.7')
-      assert.equal(await answer(talker),'pusher_internal:subscription_succeeded')
-      await until(()=>ready)
-      const first=echo.socketId(),start=performance.now()
-      let n=0
-      while(performance.now()-start<24000){
-        talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
-        await delay(250)
-        assert.equal(echo.socketId(),first,`listener disconnected after ${((performance.now()-start)/1000).toFixed(1)} s`)
+    const {tls:port,stop}=await node(2,{BS_SILENCE:'30',BS_METRICS_TOKEN:token})
+    const echo=official(port,'a'),heard=[],here=[],left=[],talker=await open(port),dead=await open(port)
+    let ready=false,n=0
+    echo.private('orders.7').listenForWhisper('tick',x=>heard.push(x.n)).subscribed(()=>{ready=true})
+    talker.join('private-orders.7')
+    assert.equal(await answer(talker),'pusher_internal:subscription_succeeded')
+    dead.join('presence-room.7','ghost')
+    assert.equal(await answer(dead),'pusher_internal:subscription_succeeded')
+    const start=performance.now(),elapsed=()=>(performance.now()-start)/1000
+    dead.ws.pause()
+    echo.join('room.7').here(x=>here.push(...x.map(u=>u.id??u.name))).leaving(u=>left.push([u.id??u.name,elapsed()]))
+    await until(()=>ready&&here.length)
+    assert.deepEqual(here.sort(),['a','ughost'])
+    // These came together and say nothing. The server asks all of them, but not at once.
+    const asked=[],silent=await Promise.all(Array.from({length:200},()=>open(port)))
+    for(const c of silent)c.ws.once('ping',()=>asked.push(performance.now()))
+    const first=echo.socketId()
+    while(elapsed()<40){
+      talker.ws.send(JSON.stringify({event:'client-tick',channel:'private-orders.7',data:{n:n++}}))
+      await delay(250)
+      assert.equal(echo.socketId(),first,`listener disconnected after ${elapsed().toFixed(1)} s`)
+    }
+    await until(()=>heard.length===n)
+    assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
+    assert.equal(left.length,1,'who left the room: '+JSON.stringify(left))
+    assert.equal((await numbers(port))['dropped_clients_total{reason="silent"}'],1)
+    const [who,when]=left[0]
+    assert(who==='ughost'&&when>29&&when<38,`${who} left after ${when.toFixed(1)} s`)
+    assert(asked.length===200&&silent.every(c=>!c.closed),`${asked.length} of 200 silent clients got a ping`)
+    const burst=Math.max(...asked.map(t=>asked.filter(u=>u>=t&&u<t+300).length))
+    assert(burst<70,`${burst} of 200 pings at once`)
+    await stop()
+    return `${n} events in a row to a client that only listens, and a dead one out of the room after ${when.toFixed(1)} s of 30, at most ${burst} of 200 pings at once`
+  },
+  // A stop on request loses nothing that was accepted. Every client gets each event whose
+  // publication got a 200, then code 1001, and not all of them in the same instant.
+  async stop(){
+    const {tls:port,process:p}=await node(4),members=await Promise.all(Array.from({length:200},()=>open(port)))
+    for(const c of members){
+      c.join('private-orders.7')
+      assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
+      c.got=new Set()
+      c.ws.on('message',b=>c.got.add(JSON.parse(b).event)).on('close',()=>{c.left=performance.now()})
+    }
+    const accepted=[]
+    let n=0,on=true
+    const traffic=Promise.all(Array.from({length:16},async()=>{while(on){const name='E'+n++;if(await post(port,name,'private-orders.7')===200)accepted.push(name);else await delay(5)}}))
+    await delay(500)
+    const asked=performance.now()
+    p.kill('SIGTERM')
+    await until(()=>p.exitCode!==null,5000)
+    const took=(performance.now()-asked)/1000
+    on=false
+    await traffic
+    assert.equal(p.exitCode,0)
+    await until(()=>members.every(c=>c.closed))
+    for(const c of members){
+      assert.equal(c.code,1001)
+      for(const name of accepted)assert(c.got.has(name),name+' was accepted and not delivered')
+    }
+    const left=members.map(c=>c.left-asked).sort((a,b)=>a-b),spread=left.at(-1)-left[0]
+    assert(spread>500,`all gone in ${Math.round(spread)} ms`)
+    assert(took<3,`took ${took.toFixed(1)} s`)
+    return `${accepted.length} accepted events delivered to ${members.length} clients, which left over ${(spread/1000).toFixed(1)} s, exit after ${took.toFixed(1)} s`
+  },
+  // A client that stops reading loses its connection, and the one next to it loses
+  // nothing. The numbers of /metrics say what happened, to whoever has the token.
+  async metrics(){
+    const off=await node(1)
+    assert.equal((await page(off.tls,'Bearer ')).status,404)
+    await off.stop()
+    const {tls:port,stop}=await node(4,{BS_METRICS_TOKEN:token})
+    for(const wrong of [undefined,'Bearer','Bearer '+token.slice(1)+'x','Bearer '+token+'x'])assert.equal((await page(port,wrong)).status,401)
+    const fast=await open(port),slow=await open(port)
+    for(const c of [fast,slow]){
+      c.join('private-orders.7')
+      assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
+      c.got=[]
+      c.ws.on('message',b=>c.got.push(JSON.parse(b).event))
+    }
+    assert.equal(await post(port,'pusher:no','news'),422)
+    await assert.rejects(once(new WebSocket('wss://127.0.0.1:'+port+'/app/'+cfg.key,{origin:'https://other.invalid'}),'open'))
+    assert.equal((await numbers(port)).connections,2)
+    slow.ws.pause()
+    let n=0,batches=0,now
+    do{
+      for(let i=0;i<10;i++){
+        const body=JSON.stringify({batch:Array.from({length:10},()=>({name:'E'+n++,channel:'private-orders.7',data:'z'.repeat(10000)}))}),c=await raw(port)
+        c.socket.write(sign(body,'/apps/'+cfg.app+'/batch_events')+body)
+        assert.equal(await c.status(),200)
+        batches++
       }
-      await until(()=>heard.length===n)
-      assert.deepEqual(heard,Array.from({length:n},(_,i)=>i))
-      assert(dead.socket.destroyed,'a dead client is still connected')
+      now=await numbers(port)
+      assert(n<10000,'the slow client is still connected')
+    }while(!now['dropped_clients_total{reason="slow"}'])
+    const all=Array.from({length:n},(_,i)=>'E'+i)
+    await until(()=>fast.got.length===n)
+    assert.deepEqual(fast.got,all)
+    now=await numbers(port)
+    assert.equal(now.connections,1)
+    assert.equal(now['refused_connections_total{reason="origin"}'],1)
+    assert.equal(now['dropped_clients_total{reason="slow"}'],1)
+    assert.equal(now['dropped_clients_total{reason="silent"}'],0)
+    assert.equal(now['publications_total{status="200"}'],batches)
+    assert.equal(now['publications_total{status="422"}'],1)
+    const written=now['sends_total{result="written"}'],queued=now['sends_total{result="queued"}']
+    assert(queued>0&&written+queued>n&&written+queued<2*n,`${written} written and ${queued} queued of ${n} events`)
+    // What did reach the slow client has no holes either.
+    slow.ws.resume()
+    await until(()=>slow.closed)
+    assert(slow.got.length>0&&slow.got.length<n)
+    assert.deepEqual(slow.got,all.slice(0,slow.got.length))
+    await stop()
+    return `${n} events of 10 KB in order to a fast client, its slow neighbour out after ${slow.got.length}, ${written} sends written and ${queued} queued`
+  },
+  // BS_PER_IP counts an address over all the workers, and gives a place back when a
+  // connection ends. This computer never counts: the app or a proxy may be on it.
+  async address(){
+    const host=Object.values(networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address
+    if(!host)return 'SKIPPED, no address besides this computer'
+    const {tls:port,log,stop}=await node(4,{BS_HOST:'0.0.0.0',BS_PER_IP:'20',BS_METRICS_TOKEN:token})
+    const come=host=>new Promise(done=>{
+      const socket=tls({host,port,servername:'localhost',ca:readFileSync(process.env.BS_TLS_CERT)})
+      clients.push({ws:{terminate:()=>socket.destroy()}})
+      socket.on('error',()=>{}).on('close',()=>done()).on('secureConnect',()=>done(socket))
+    })
+    const enter=async n=>{const inside=[];for(let i=0;i<n;i++)inside.push(await come(host));return inside.filter(Boolean)}
+    const first=await enter(40)
+    assert.equal(first.length,20)
+    assert.equal((await Promise.all(Array.from({length:40},()=>come('127.0.0.1')))).filter(Boolean).length,40)
+    for(const socket of first.slice(0,7))socket.destroy()
+    await delay(300)
+    assert.equal((await enter(12)).length,7)
+    assert.equal((await numbers(port))['refused_connections_total{reason="per_ip"}'],20+5)
+    await stop()
+    assert(log().includes(`connection refused: ${host} already has 20, see BS_PER_IP\n`))
+    return '20 connections of 40 from one address, 7 places given back and taken again, no limit for this computer'
+  },
+  // A renewed certificate serves new connections without a restart, and nobody is
+  // disconnected. Files that do not work, or not together, leave the old one in use.
+  async certificate(){
+    const dir=mkdtempSync(tmpdir()+'/bloodsocket-'),cert=dir+'/cert.pem',key=dir+'/key.pem'
+    const {BS_TLS_CERT:ca,BS_TLS_KEY:caKey}=process.env
+    try{
+      copyFileSync(ca,cert);copyFileSync(caKey,key)
+      execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-days','1',
+        '-subj','/CN=renewed','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-CA',ca,'-CAkey',caKey,
+        '-keyout',dir+'/new.key','-out',dir+'/new.pem'],{stdio:'ignore'})
+      const {tls:port,log,stop}=await node(4,{BS_TLS_CERT:cert,BS_TLS_KEY:key})
+      // The names on the certificates that 32 new connections get, from all the workers.
+      const served=async()=>[...new Set(await Promise.all(Array.from({length:32},async()=>{
+        const {socket}=await raw(port),name=socket.getPeerCertificate().subject.CN
+        socket.destroy()
+        return name
+      })))].sort().join()
+      const members=await Promise.all(Array.from({length:12},()=>open(port)))
+      for(const c of members){c.join('private-orders.7');assert.equal(await answer(c),'pusher_internal:subscription_succeeded')}
+      copyFileSync(dir+'/new.pem',cert)
+      await delay(4000)
+      assert.equal(await served(),'localhost','after the certificate without its key')
+      copyFileSync(dir+'/new.key',key)
+      const start=performance.now()
+      while(await served()!=='renewed'){assert(performance.now()-start<10000,'still the old certificate after 10 s');await delay(100)}
+      const took=(performance.now()-start)/1000
+      writeFileSync(cert,'not a certificate');rmSync(key)
+      await delay(4000)
+      assert.equal(await served(),'renewed','after files that do not work')
+      assert.equal(await post(port,'Ready','private-orders.7','{"id":1}'),200)
+      for(const c of members)assert.equal((await c.next()).event,'Ready')
+      assert(members.every(c=>!c.closed),'a client was disconnected')
       await stop()
-      return `${n} events in a row to a client that only listens, over 480 s of the server's clock, and a dead one dropped`
+      assert.deepEqual(log().match(/^(new )?certificate re\w+/gm),['new certificate refused','certificate renewed','new certificate refused'])
+      return `new certificate in use after ${took.toFixed(1)} s, wrong files ignored, ${members.length} clients still connected`
     }finally{rmSync(dir,{recursive:true})}
   },
   // A publication reaches all its channels or none. One worker is paused while
@@ -494,7 +650,7 @@ const tests={
     return `60 events up to 10240 bytes intact for ${members.length} clients, 61 KB once escaped, 10241 bytes get 413`
   },
   // Acceptance: with the restart settings of the real unit, the service returns
-  // by itself after a frozen and after a killed worker.
+  // by itself after a frozen and after a killed worker, and after "systemctl restart".
   async restart(){
     try{execFileSync('systemctl',['--user','show-environment'],{stdio:'ignore'})}catch{return 'SKIPPED, no systemd user session'}
     const root=fileURLToPath(new URL('..',import.meta.url)),port=await freePort(),unit='bloodsocket-test-'+process.pid
@@ -518,11 +674,11 @@ const tests={
       for(const c of ghosts)assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
       await until(()=>here.length===1)
       const times=[]
-      for(const [n,signal] of ['SIGSTOP','SIGKILL'].entries()){
+      for(const [n,signal] of ['SIGSTOP','SIGKILL','restart'].entries()){
         const old=main(),traffic=load(port)
         await delay(300)
         const start=performance.now()
-        process.kill(workers(old)[1],signal)
+        if(signal==='restart')spawn('systemctl',['--user','restart',unit],{stdio:'inherit'});else process.kill(workers(old)[1],signal)
         await until(()=>main()!==old&&main()>0,15000)
         while(!await up())assert(performance.now()-start<15000,'still down after 15 s')
         times.push((performance.now()-start)/1000)
@@ -534,7 +690,7 @@ const tests={
         assert.equal(await post(port,'Ready','private-orders.7',JSON.stringify({id:n})),200)
         await until(()=>orders.includes(n))
       }
-      return `back after ${times[0].toFixed(1)} s from a frozen worker and ${times[1].toFixed(1)} s from a killed one, Echo reconnected, no ghosts in the room`
+      return `back after ${times[0].toFixed(1)} s from a frozen worker and ${times[1].toFixed(1)} s from a killed one, ${times[2].toFixed(1)} s for a restart on request, Echo reconnected, no ghosts in the room`
     }finally{execFileSync('systemctl',['--user','stop',unit])}
   },
 }

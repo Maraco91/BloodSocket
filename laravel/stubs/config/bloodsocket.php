@@ -11,6 +11,8 @@ return [
         'scheme' => 'https',
         'useTLS' => true,
         'cluster' => 'mt1',
+        // Only for encrypted channels: see laravel/README.md.
+        'encryption_master_key_base64' => env('BLOOD_ENCRYPTION_KEY', ''),
     ],
     // Certificate file to trust, for one that PHP does not know, such as the test certificate.
     'client_options' => array_filter(['verify' => env('BLOOD_CA')]),

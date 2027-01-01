@@ -25,6 +25,7 @@
 | `pubsub.blood` | Subscriptions and delivery |
 | `presence.blood` | Presence channels |
 | `websocket.blood` | WebSocket handshake and framing, derived from Blood's own library |
+| `metrics.blood` | The page for Prometheus |
 | `native.blood` | The list of C functions that Blood calls |
 
 | In `src/native/` | Contents |
@@ -34,7 +35,9 @@
 | `shared_ring.c` | The ring in shared memory |
 | `launcher.c` | Starts the workers and watches them |
 | `shared_memory.h` | Layout of the memory that workers and launcher share |
-| `internal.h` | What `tls.c` and `io_uring.c` share |
+| `addresses.c` | The limit of connections per IP address |
+| `metrics.c` | The numbers of all the workers, in shared memory |
+| `internal.h` | What these files share |
 
 ## Why some of it is C
 
@@ -43,6 +46,8 @@ The logic of the server is in Blood: event loop, HTTP, WebSocket, Pusher protoco
 - **`tls.c`.** Blood has its own TLS and cryptography, but its guide calls them early, unaudited and not for production. OpenSSL is also what hands connections over to kernel TLS.
 - **`io_uring.c`.** In Blood's io_uring library every send owns its buffer. This server sends one frame to thousands of sockets from the same memory, through registered descriptors.
 - **`shared_ring.c`.** Several processes write to the ring, so they need a lock in shared memory. Blood can load and store there, but has no atomic exchange to build that lock.
+- **`metrics.c`.** The numbers of a worker are read by the others, in shared memory too.
+- **`addresses.c`.** All the workers add to the same counters at the same time, so it needs atomic additions in shared memory.
 - **`launcher.c`.** It needs `fork`, `prctl` and `memfd_create`, which Blood's standard library does not expose.
 
 Blood can call the same system functions directly, but working on raw memory takes its `Unsafe` interface, without the checks that make the language worth using. The cost of C is the same: the Blood compiler does not check memory use in these files. That is why they stay small, and why `npm run test:native` tests the ring and the io_uring sends on their own.

@@ -2,8 +2,9 @@
 name: bloodsocket
 services:
   bloodsocket:
+    # Downloaded from GitHub, or built from bin/ when it cannot be.
+    image: ghcr.io/maraco91/bloodsocket:0.2.0
     build: .
-    image: bloodsocket
     container_name: bloodsocket
     user: ${BS_USER:?Run "bash up.sh" first}
     ports:

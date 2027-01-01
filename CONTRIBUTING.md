@@ -30,6 +30,8 @@ It checks the Blood code, runs the unit tests and writes `bin/bloodsocket`, `bin
 
 The two programs are in the repository so that the server starts without the Blood compiler, a 136 MB download. You do not have to trust them: at every change GitHub builds them again from the source and compares them. On Ubuntu 24.04, with Blood 0.0.30, LLVM 20 (`libllvm20`), Clang 18.1.3, GCC 13.3.0 and the headers of OpenSSL 3.0.13, a rebuild gives the same bytes. Only the compiler's own version stamp may differ.
 
+`up.sh` starts the published image. To try your own programs with it, run `docker compose build` first.
+
 ## Test
 
 The tests need Node.js 22, the OpenSSL command line tool and a hard limit of at least 300,000 open files (`ulimit -Hn`):
@@ -45,7 +47,7 @@ LARAVEL_APP=/path/to/laravel npm run test:laravel   # needs PHP and a Laravel 12
 
 - One stability test: `bash tests/run.sh stability flood`. Each name is a function in `tests/stability.mjs`.
 - On the compact profile with io_uring: `bash scripts/with-ktls.sh bash tests/run.sh protocol`. It needs [kernel TLS](docs/deployment.md#kernel-tls).
-- The `renew` test needs kernel TLS too, and `listener` a C compiler.
+- The `renew` test needs kernel TLS too.
 - The `restart` test uses a systemd user service and is skipped where there is none.
 - `tests/laravel-app.php` logs in test users without a password. Never deploy it.
 
@@ -76,4 +78,4 @@ trailer/      the film, written in Blood too
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0 a minor version may break something, and the [changelog](CHANGELOG.md) says what.
 
-The number is in `package.blood`, `package.json`, `package-lock.json` and `src/native/launcher.c`. The maintainer updates it with the changelog, rebuilds `bin/`, and tags the merged commit with it, for example `v0.1.0`.
+The number is in `package.blood`, `package.json`, `package-lock.json`, `compose.yaml` and `src/native/launcher.c`. The maintainer updates it with the changelog, rebuilds `bin/`, and tags the merged commit with it, for example `v0.1.0`.

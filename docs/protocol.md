@@ -6,14 +6,14 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 
 | Feature | Supported | Notes |
 |---|---|---|
-| Public channels | Yes | Only those listed in `BS_PUBLIC` |
+| Public channels | Yes | Only those listed in `BS_PUBLIC`, by name or with a wildcard such as `chat.*` |
 | Private channels | Yes | Standard Pusher signatures |
 | Presence channels | Yes | Up to 100 users and 512 sockets per channel |
 | Client events (whispers) | Yes | Private and presence channels, 10 per second per socket |
 | Excluding the sender (`toOthers()`) | Yes | Through `socket_id` |
 | `POST /apps/{id}/events` | Yes | Up to 100 channels per event |
 | `POST /apps/{id}/batch_events` | Yes | Up to 10 events, one channel each |
-| Encrypted channels (`private-encrypted-*`) | No | Subscriptions are refused |
+| Encrypted channels (`private-encrypted-*`) | Yes | The key stays in your app, and the server cannot read the data. No whispers. The limit on event data applies after encryption, which makes the data about a third larger. See [the Laravel guide](../laravel/README.md#encrypted-channels) |
 | Cache channels, user authentication, webhooks | No | |
 | Channel and user queries over HTTP | No | |
 | HTTP fallback transports, compression | No | WebSocket over TLS only |
@@ -35,13 +35,13 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 | Incoming WebSocket message | 16 KiB, in a single frame |
 | Timestamp of a signed request | Within 300 seconds of the server clock |
 | Data queued for a slow client | 128 KiB, then it is disconnected |
-| Silence from a client | After 120 seconds the server sends a WebSocket ping, which browsers and client libraries answer by themselves. After 300 it disconnects the client |
+| Silence from a client | After 45 to 60 seconds the server sends a WebSocket ping, which browsers and client libraries answer by themselves. After 90 it disconnects the client. See [`BS_SILENCE`](configuration.md) |
 
 ## Answers to a publish request
 
 | Status | Meaning |
 |---|---|
-| 200 | Published |
+| 200 | Accepted: it goes to everyone who is subscribed now. It does not say that each client has received it |
 | 400 | The body is not valid JSON or lacks a required field |
 | 401 | Wrong key, signature, timestamp or body checksum |
 | 404 | Unknown path or app id |
@@ -49,7 +49,7 @@ What BloodSocket supports of the Pusher protocol, its limits and its answers. Fo
 | 422 | Invalid event name, channel name or number of channels or events |
 | 503 | Too busy; nothing was published |
 
-Each HTTPS connection serves one request, over TLS 1.2 or newer. WebSocket upgrades with an unknown app key or from an `Origin` that is not listed are closed without a response, and so is anything that breaks the HTTP rules or the limits on the body.
+Each HTTPS connection serves one request, over TLS 1.2 or newer. A WebSocket upgrade from an `Origin` that is not in `BS_ORIGINS` gets a 403, and the log names it, at most once a minute for each worker. Upgrades with an unknown app key are closed without a response, and so is anything that breaks the HTTP rules or the limits on the body.
 
 ## Try it by hand
 

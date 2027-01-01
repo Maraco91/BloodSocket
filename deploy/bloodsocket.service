@@ -12,10 +12,9 @@ User=bloodsocket
 WorkingDirectory=/opt/bloodsocket
 # BS_APP_ID, BS_APP_KEY, BS_APP_SECRET, BS_ORIGINS, BS_HOST... Owner root, mode 0600.
 EnvironmentFile=/etc/bloodsocket/env
-# systemd reads the key as root and hands a private copy to the service.
-LoadCredential=cert.pem:/etc/bloodsocket/fullchain.pem
-LoadCredential=key.pem:/etc/bloodsocket/privkey.pem
-Environment=BS_TLS_CERT=%d/cert.pem BS_TLS_KEY=%d/key.pem
+# Owner root, group bloodsocket, mode 0640. The service reads them again when they change,
+# which it could not do with LoadCredential: systemd makes that copy only once, at the start.
+Environment=BS_TLS_CERT=/etc/bloodsocket/fullchain.pem BS_TLS_KEY=/etc/bloodsocket/privkey.pem
 # Kernel TLS saves memory, and the service cannot load it by itself. Uncomment this only
 # if the kernel has the fix for CVE-2026-145930: see docs/deployment.md.
 #ExecStartPre=+-/sbin/modprobe tls

@@ -4,16 +4,19 @@ Everything is set through environment variables. These are the ones you normally
 
 | Variable | Default | Description |
 |---|---|---|
-| `BS_TLS_CERT`, `BS_TLS_KEY` | required | PEM certificate chain and private key. Restart after a renewal |
+| `BS_TLS_CERT`, `BS_TLS_KEY` | required | PEM certificate chain and private key. [Renewed files](deployment.md#renewing-the-certificate) need no restart |
 | `BS_APP_ID`, `BS_APP_KEY` | required | App identifiers, as in Pusher. The key is public |
 | `BS_APP_SECRET` | required | Signing secret, at least 32 bytes |
-| `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces. Clients that send no `Origin` header are accepted |
-| `BS_PUBLIC` | none | Public channels that anyone with the key may join, comma separated |
+| `BS_ORIGINS` | required | Allowed page origins, comma separated, no spaces, as in `https://shop.example.org`. The log names the ones that are refused. Clients that send no `Origin` header are accepted |
+| `BS_PUBLIC` | none | Public channels that anyone with the key may join, comma separated. A `*` at the end stands for any ending: `chat.*` allows `chat.42`. It never opens private or presence channels |
 | `BS_HOST` | `127.0.0.1` | IP address to listen on. The Docker image uses `0.0.0.0` |
 | `BS_PORT` | `8443` | Port for both HTTPS and WSS. With Docker, change `BS_LISTEN` instead |
 | `BS_WORKERS` | `4` | Worker processes, 1 to 16. One per CPU is a good choice under heavy load, and what the benchmarks use |
 | `BS_NOFILE` | `300000` | File descriptors per worker, one per connection, capped by the hard limit |
 | `BS_PENDING` | `8192` | Connections still in handshake or request, for the whole group |
+| `BS_METRICS_TOKEN` | none | Turns on [`GET /metrics`](deployment.md#metrics) for whoever sends this token, at least 16 characters |
+| `BS_PER_IP` | `0` | Connections that one IP address may have at the same time, over all workers. `0` means no limit. An IPv6 network (/64) counts as one address, and this computer never counts. Offices and mobile networks share one address among many people, so stay high. Leave it off where the server does not see the real addresses: behind a proxy on another machine, with rootless Docker or with Docker Desktop |
+| `BS_SILENCE` | `90` | Seconds without a word from a client before it is disconnected and leaves its presence channels, 30 to 3600. The server sends a ping after half to two thirds of them, not to everyone at the same time. Raise it if clients often lose the network for longer |
 | `BS_WATCHDOG` | `5` | Seconds without progress before a stuck worker brings the group down. Minimum 2, or 0 to disable |
 
 ## Kernel TLS and io_uring
