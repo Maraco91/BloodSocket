@@ -2,7 +2,7 @@
 # The agent on the machine under test. It starts and stops one server at a time, in a
 # control group of its own, and reports CPU and memory the same way for all of them.
 # Run as root by setup.sh, on a private network only: it has no password.
-import glob, json, os, platform, socket, subprocess, sys, time
+import json, os, platform, socket, subprocess, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
