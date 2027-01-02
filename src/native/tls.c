@@ -193,7 +193,7 @@ int32_t bs_tick(void) {
     if (read(timer, &n, 8) != 8) return 0;
     renew();
 #ifdef __GLIBC__
-    if (ssl_freed != ssl_trimmed) {
+    if (ssl_freed - ssl_trimmed >= 1024) {
         malloc_trim(0);
         ssl_trimmed = ssl_freed;
     }
@@ -483,7 +483,8 @@ int32_t bs_check(const unsigned char *src, size_t len, const unsigned char *proo
     unsigned char mac[32], out[64];
     size_t size = 0;
     if (n != 64) return 0;
-    if (!EVP_MAC_init(hmac_ctx, NULL, 0, NULL) || (len && !EVP_MAC_update(hmac_ctx, src, len)) ||
+    if (!EVP_MAC_init(hmac_ctx, (const unsigned char *)secret, secret_len, NULL) ||
+        (len && !EVP_MAC_update(hmac_ctx, src, len)) ||
         !EVP_MAC_final(hmac_ctx, mac, &size, sizeof mac) || size != 32) {
         ERR_clear_error();
         return 0;

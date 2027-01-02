@@ -498,6 +498,25 @@ test "publication words" {
     assert std.bytes.eq(msg[a4..b4],b"private-a.1")
     assert at+25 < msg.len && msg.byte(at) == 123
 }
+test "ready bitset invariant" {
+    let ready: Vec<u8> = Vec.filled(4u64, 0u8)
+    let p = Peer { live: true }
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 1u8
+    p.tx.push_bytes(b"queued")
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
+    p.tx = std.bytes.Bytes.new()
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 1u8
+    p.closing = true
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
+    p.closing = false
+    p.live = false
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
+}
 test "channel grammar" {
     assert topic_end(b"PUB orders.it-1 value") == 15
     assert topic_end(b"SUB xyz@a,b;c=1") == 15

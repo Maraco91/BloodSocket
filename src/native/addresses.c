@@ -22,6 +22,7 @@
 static _Atomic uint32_t (*rows)[IP_COLUMNS];
 static uint64_t *marks; // the counters of each connection, 0 when it has none
 static const char *secret;
+static size_t secret_len;
 static EVP_MAC *ip_mac;
 static EVP_MAC_CTX *ip_ctx;
 static int limit;
@@ -42,7 +43,8 @@ int ip_init(void) {
         OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, "SHA256", 0),
         OSSL_PARAM_construct_end(),
     };
-    return ip_ctx && EVP_MAC_init(ip_ctx, (const unsigned char *)secret, strlen(secret), params);
+    secret_len = strlen(secret);
+    return ip_ctx && EVP_MAC_init(ip_ctx, (const unsigned char *)secret, secret_len, params);
 }
 
 // IPv4, or the first half of IPv6, which is what one customer gets. 0 for this computer:
@@ -84,7 +86,8 @@ int ip_enter(int fd) {
     size_t size = 0;
     unsigned fewest = UINT_MAX;
     if (!limit || !address(fd, who, &peer)) return 1;
-    if (!EVP_MAC_init(ip_ctx, NULL, 0, NULL) || !EVP_MAC_update(ip_ctx, who, sizeof who) ||
+    if (!EVP_MAC_init(ip_ctx, (const unsigned char *)secret, secret_len, NULL) ||
+        !EVP_MAC_update(ip_ctx, who, sizeof who) ||
         !EVP_MAC_final(ip_ctx, hash, &size, sizeof hash) || size != 32) {
         ERR_clear_error();
         return 0;
