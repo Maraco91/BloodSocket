@@ -18,10 +18,12 @@ _Static_assert(sizeof(Row) * 16 <= METRICS_BYTES, "metrics page");
 static Row alone, *rows = &alone, *mine = &alone;
 static int workers = 1;
 static const char *token;
+static size_t token_len;
 
 int metrics_init(void) {
     token = getenv("BS_METRICS_TOKEN");
-    if (token && *token && strlen(token) < 16) {
+    token_len = token ? strlen(token) : 0;
+    if (token_len && token_len < 16) {
         fputs("BS_METRICS_TOKEN must be at least 16 characters\n", stderr);
         return 0;
     }
@@ -50,7 +52,7 @@ uint64_t bs_total(uint32_t what) {
 
 // The Authorization header: 1 right, 0 wrong, -1 when the page is off.
 int32_t bs_reader(const unsigned char *header, size_t n) {
-    if (!token || !*token) return -1;
-    return n == 7 + strlen(token) && !strncasecmp((const char *)header, "Bearer ", 7) &&
-           !CRYPTO_memcmp(header + 7, token, n - 7);
+    if (!token_len) return -1;
+    return n == 7 + token_len && !strncasecmp((const char *)header, "Bearer ", 7) &&
+           !CRYPTO_memcmp(header + 7, token, token_len);
 }

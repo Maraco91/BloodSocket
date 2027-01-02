@@ -7,57 +7,88 @@ fn wire(name: str, ch: str, data: str) -> str {
     let d = std.json.encode(data)
     "{\"event\":${a},\"channel\":${c},\"data\":${d}}"
 }
+@overflow(wrap)
 fn valid_channel(ch: str) -> bool {
-    if ch.len == 0 || ch.len > 164 { return false }
-    let sub = "SUB ${ch}"
-    topic_end(sub) == sub.len
-}
-// Any printable name, as in Pusher. The protocol prefixes stay reserved.
-fn valid_event(s: str) -> bool {
-    if s.len == 0 || s.len > 200 || s.starts_with("pusher:") || s.starts_with("pusher_internal:") { return false }
-    for i in 0u64..s.len { if s.byte(i) < 32 || s.byte(i) == 127 { return false } }
+    let b: [u8] = ch
+    if b.len == 0 || b.len > 164 { return false }
+    for i in 0u64..b.len { if !is_channel_byte(b[i]) { return false } }
     true
 }
-fn number(s: str) -> u64 {
-    if s.len > 18 || s.len == 0 { return 0 }
-    let n = 0u64
-    for i in 0u64..s.len {
-        let c = s.byte(i)
-        if c < 48 || c > 57 { return 0 }
-        n = n*10 + c.to_u64()-48
-    }
-    n
+// Any printable name, as in Pusher. The protocol prefixes stay reserved.
+@overflow(wrap)
+fn valid_event(s: str) -> bool {
+    let b: [u8] = s
+    if b.len == 0 || b.len > 200 || s.starts_with("pusher:") || s.starts_with("pusher_internal:") { return false }
+    for i in 0u64..b.len { if b[i] < 32 || b[i] == 127 { return false } }
+    true
 }
-fn value(query: str, name: str) -> str {
-    let parts = query.split("&")
-    for i in 0u64..parts.len() {
-        let split = parts[i].split("=")
-        if split.len() == 2 && split[0] == name { return split[1].clone() }
+fn query_param(query: [u8], name: [u8]) -> (u64, u64, bool) {
+    let i = 0u64
+    while i <= query.len {
+        let amp = std.bytes.find_byte(query,i,query.len,38u8)
+        let eq = std.bytes.find_byte(query,i,amp,61u8)
+        if eq < amp && std.bytes.find_byte(query,eq+1,amp,61u8) == amp {
+            if std.bytes.eq(query[i..eq],name) { return (eq+1, amp, true) }
+        }
+        if amp == query.len { break }
+        i = amp + 1
     }
-    ""
+    (0u64, 0u64, false)
 }
 // The signature covers the route, the time and the MD5 of the body, never the
 // body itself. So the headers alone tell whether the body is worth keeping.
-fn signed(b: Book, route: str, query: str) -> bool needs { Native } {
-    let parts = query.split("&")
-    if parts.len() != 5 { return false }
-    let q: Map<str,str> = Map.new<str,str>()
-    for i in 0u64..parts.len() {
-        let split = parts[i].split("=")
-        if split.len() != 2 { return false }
-        q.insert(split[0].clone(),split[1].clone())
+fn signed(mut b: Book, route: [u8], query: [u8]) -> bool needs { Native } {
+    let i = 0u64
+    let count = 0u64
+    let has_key = false
+    let has_ver = false
+    let has_md5 = false
+    let has_ts = false
+    let has_sig = false
+    let md5_a = 0u64
+    let md5_b = 0u64
+    let ts_a = 0u64
+    let ts_b = 0u64
+    let sig_a = 0u64
+    let sig_b = 0u64
+    while i <= query.len {
+        let amp = std.bytes.find_byte(query,i,query.len,38u8)
+        let eq = std.bytes.find_byte(query,i,amp,61u8)
+        if eq == amp || std.bytes.find_byte(query,eq+1,amp,61u8) != amp { return false }
+        count += 1
+        if count > 5 { return false }
+        let k = query[i..eq]
+        let v = query[eq+1..amp]
+        if std.bytes.eq(k,b"auth_key") {
+            if !std.bytes.eq(v,b.key) { return false }
+            has_key = true
+        } else if std.bytes.eq(k,b"auth_version") {
+            if !std.bytes.eq(v,b"1.0") { return false }
+            has_ver = true
+        } else if std.bytes.eq(k,b"body_md5") {
+            md5_a = eq+1; md5_b = amp; has_md5 = true
+        } else if std.bytes.eq(k,b"auth_timestamp") {
+            ts_a = eq+1; ts_b = amp; has_ts = true
+        } else if std.bytes.eq(k,b"auth_signature") {
+            sig_a = eq+1; sig_b = amp; has_sig = true
+        } else { return false }
+        if amp == query.len { break }
+        i = amp + 1
     }
-    if (q.get("auth_key") ?? "") != b.key { return false }
-    if (q.get("auth_version") ?? "") != "1.0" { return false }
-    let hash = q.get("body_md5") ?? ""
-    let ts = q.get("auth_timestamp") ?? ""
-    let stamp = number(ts)
+    if count != 5 || !has_key || !has_ver || !has_md5 || !has_ts || !has_sig { return false }
+    let stamp = number_bytes(query[ts_a..ts_b])
     let now = Native.time()
-    if stamp+300 < now || stamp > now+300 || hash.len != 32 { return false }
-    let key = b.key
-    let canonical = "POST\n${route}\nauth_key=${key}&auth_timestamp=${ts}&auth_version=1.0&body_md5=${hash}"
-    let signature = q.get("auth_signature") ?? ""
-    Native.check(canonical,signature) == 1
+    if stamp+300 < now || stamp > now+300 || md5_b - md5_a != 32 { return false }
+    b.scratch.clear()
+    b.scratch.push_bytes(b"POST\n")
+    b.scratch.push_bytes(route)
+    b.scratch.push_bytes(b"\nauth_key=")
+    b.scratch.push_str(b.key)
+    b.scratch.push_bytes(b"&auth_timestamp=")
+    b.scratch.push_bytes(query[ts_a..ts_b])
+    b.scratch.push_bytes(b"&auth_version=1.0&body_md5=")
+    b.scratch.push_bytes(query[md5_a..md5_b])
+    Native.check(b.scratch.view_of(),query[sig_a..sig_b]) == 1
 }
 // Messages that enter the ring together. ends[i] is where message i stops.
 struct Packet { data: std.bytes.Bytes = std.bytes.Bytes.new(), ends: Vec<u32> = Vec.new() }
@@ -87,23 +118,30 @@ fn enqueue_event(e: std.json.Cursor, mut packet: Packet, batch: bool) -> u64 fai
         channels.push(move ch)
     }
     if channels.len() == 0 || (batch && channels.len() != 1) { return 422 }
-    packet.data.push_str(publication(channels,except,name,data))
+    write_publication(mut packet.data,channels,except,name,data)
     packet.ends.push(packet.data.len().to_u32())
     0
 }
 // Zero, or the status that refuses this request line.
-fn refusal(b: Book, path: str) -> u64 needs { Native } {
-    let args = path.split("?")
-    if args.len() != 2 { return 401 }
-    let app = b.app
-    if args[0] != "/apps/${app}/batch_events" && args[0] != "/apps/${app}/events" { return 404 }
-    if signed(b,args[0],args[1]) { 0 } else { 401 }
+fn refusal(mut b: Book, path: [u8]) -> u64 needs { Native } {
+    let q = std.bytes.find_byte(path,0u64,path.len,63u8)
+    if q == path.len || std.bytes.find_byte(path,q+1,path.len,63u8) != path.len { return 401 }
+    let route = path[0..q]
+    let alen = b.app.len
+    let is_events = route.len == 6 + alen + 7 && std.bytes.eq(route[0..6],b"/apps/") && std.bytes.eq(route[6..6+alen],b.app) && std.bytes.eq(route[6+alen..route.len],b"/events")
+    let is_batch = route.len == 6 + alen + 13 && std.bytes.eq(route[0..6],b"/apps/") && std.bytes.eq(route[6..6+alen],b.app) && std.bytes.eq(route[6+alen..route.len],b"/batch_events")
+    if !is_events && !is_batch { return 404 }
+    if signed(mut b,route,path[q+1..path.len]) { 0 } else { 401 }
 }
 // Only for a path that refusal() has accepted.
-fn post(b: Book, path: str, body: [u8]) -> u64 needs { Native } fails { std.json.Bad } {
-    let args = path.split("?")
-    if args.len() != 2 || Native.checksum(body,value(args[1],"body_md5")) != 1 { return 401 }
-    let batch = args[0].ends_with("/batch_events")
+fn post(path: [u8], body: [u8]) -> u64 needs { Native } fails { std.json.Bad } {
+    let q = std.bytes.find_byte(path,0u64,path.len,63u8)
+    if q == path.len || std.bytes.find_byte(path,q+1,path.len,63u8) != path.len { return 401 }
+    let query = path[q+1..path.len]
+    let (ma, mb, ok) = query_param(query,b"body_md5")
+    if !ok || Native.checksum(body,query[ma..mb]) != 1 { return 401 }
+    let route = path[0..q]
+    let batch = route.len >= 13 && std.bytes.eq(route[route.len-13..route.len],b"/batch_events")
     let cur = std.json.Cursor.new(body)
     let .Some(doc) = cur.next_doc()? else { return 400 }
     if !cur.at_end() { return 400 }
@@ -136,6 +174,15 @@ fn listed(b: Book, ch: str) -> bool {
 fn deny(mut p: Peer) {
     reply(mut p,"{\"event\":\"pusher:error\",\"data\":{\"code\":4009,\"message\":\"denied\"}}")
 }
+// ch is already validated by valid_channel() so it contains no JSON-escapable bytes.
+fn reply_subscribed(mut p: Peer, ch: str) {
+    let pre = b"{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":\""
+    let suf = b"\",\"data\":\"{}\"}"
+    ws_write_unmasked_header(mut p.tx,1u8,pre.len + ch.len + suf.len)
+    p.tx.push_bytes(pre)
+    p.tx.push_str(ch)
+    p.tx.push_bytes(suf)
+}
 // Not while stopping: everybody is leaving, and nobody has left the room.
 fn unwatch(mut b: Book, p: Peer, ch: str) needs { Native } {
     if ch.starts_with("presence-") && b.stopping == 0 {
@@ -143,57 +190,71 @@ fn unwatch(mut b: Book, p: Peer, ch: str) needs { Native } {
         announce(mut b,"DEL ${ch} ${sid} -")
     }
 }
-fn handle(mut p: Peer, mut b: Book, slot: u64, data: [u8]) needs { Native } fails { std.json.Bad } {
+fn handle(mut peers: Vec<Peer>, slot: u64, mut b: Book, data: [u8]) needs { Native } fails { std.json.Bad } {
     let cur = std.json.Cursor.new(data)
-    let .Some(doc) = cur.next_doc()? else { deny(mut p); return }
-    if !cur.at_end() { deny(mut p); return }
+    let .Some(doc) = cur.next_doc()? else { deny(mut peers[slot]); return }
+    if !cur.at_end() { deny(mut peers[slot]); return }
     let action = doc.field("event")?.as_str()?
-    if action == "pusher:ping" { reply(mut p,"{\"event\":\"pusher:pong\",\"data\":\"{}\"}"); return }
+    if action == "pusher:ping" { reply(mut peers[slot],"{\"event\":\"pusher:pong\",\"data\":\"{}\"}"); return }
     if action == "pusher:pong" { return }
     let info = doc.field("data")?
-    let sid = p.sid
+    let sid = peers[slot].sid.clone()
     if action.starts_with("client-") {
         let ch = doc.field("channel")?.as_str()?
         // Whispers are not encrypted, so they have no place in an encrypted channel.
         let private = ch.starts_with("private-") && !ch.starts_with("private-encrypted-")
-        if !valid_event(action) || !subscribed(p,b,ch,true) || !(private || ch.starts_with("presence-")) { deny(mut p); return }
+        if !valid_event(action) || !subscribed(peers[slot],b,ch,true) || !(private || ch.starts_with("presence-")) { deny(mut peers[slot]); return }
         let now = Native.time()
-        if now != p.second { p.second = now; p.whispers = 0 }
+        if now != peers[slot].second { peers[slot].second = now; peers[slot].whispers = 0 }
         let body = std.bytes.to_str(info.raw()?) ?? ""
-        if p.whispers >= 10 || body.len > EVENT_BYTES { deny(mut p); return }
-        p.whispers += 1
+        if peers[slot].whispers >= 10 || body.len > EVENT_BYTES { deny(mut peers[slot]); return }
+        peers[slot].whispers += 1
         let names: Vec<str> = Vec.new()
         names.push(ch.clone())
-        if Native.publish(publication(names,sid,action,body)) != 1 { deny(mut p) }
+        if Native.publish(publication(names,sid,action,body)) != 1 { deny(mut peers[slot]) }
         return
     }
     let ch = info.field("channel")?.as_str()?
-    if !valid_channel(ch) { deny(mut p); return }
+    if !valid_channel(ch) { deny(mut peers[slot]); return }
     if action == "pusher:unsubscribe" {
-        if subscribed(p,b,ch,false) { unwatch(mut b,p,ch); leave(mut b,mut p,ch) }
+        if subscribed(peers[slot],b,ch,false) { unwatch(mut b,peers[slot],ch); leave(mut b,mut peers,slot,ch) }
         return
     }
-    if action != "pusher:subscribe" || p.topics.len() >= 64 || subscribed(p,b,ch,false) { deny(mut p); return }
+    if action != "pusher:subscribe" || peers[slot].topics.len() >= 64 || subscribed(peers[slot],b,ch,false) { deny(mut peers[slot]); return }
     let presence = ch.starts_with("presence-")
     if presence || ch.starts_with("private-") {
-        let auth = info.str_or("auth","")?.split(":")
+        let auth = info.str_or("auth","")?
         let raw = info.str_or("channel_data","")?
-        let proof = if presence { "${sid}:${ch}:${raw}" } else { "${sid}:${ch}" }
-        if auth.len() != 2 || auth[0] != b.key || Native.check(proof,auth[1]) != 1 { deny(mut p); return }
+        let sep = std.bytes.find_byte(auth,0u64,auth.len,58u8)
+        if sep == auth.len || std.bytes.find_byte(auth,sep+1,auth.len,58u8) != auth.len { deny(mut peers[slot]); return }
+        if !std.bytes.eq(auth[0..sep],b.key) { deny(mut peers[slot]); return }
+        b.scratch.clear()
+        b.scratch.push_str(sid)
+        b.scratch.push_byte(58u8)
+        b.scratch.push_str(ch)
         if presence {
-            if raw.len > 1024 || !valid_member(raw)? { deny(mut p); return }
-            if b.pending.len() >= 4096 { deny(mut p); return }
+            b.scratch.push_byte(58u8)
+            b.scratch.push_str(raw)
+        }
+        if Native.check(b.scratch.view_of(),auth[sep+1..auth.len]) != 1 { deny(mut peers[slot]); return }
+        if presence {
+            if raw.len > 1024 || !valid_member(raw)? { deny(mut peers[slot]); return }
+            if b.pending.len() >= 4096 { deny(mut peers[slot]); return }
             announce(mut b,"ADD ${ch} ${sid} ${raw}")
         }
-    } else if !listed(b,ch) { deny(mut p); return }
-    join(mut b,mut p,slot,ch)
-    if !presence { reply(mut p,wire("pusher_internal:subscription_succeeded",ch,"{}")) }
+    } else if !listed(b,ch) { deny(mut peers[slot]); return }
+    join(mut b,mut peers[slot],slot,ch)
+    if !presence { reply_subscribed(mut peers[slot],ch) }
 }
 
 test "query values" {
-    assert value("a=1&body_md5=ff&b=2","body_md5") == "ff"
-    assert value("a=1&b=2","body_md5") == ""
-    assert value("body_md5&a=1","body_md5") == ""
+    let q1 = b"a=1&body_md5=ff&b=2"
+    let (a1, b1, ok1) = query_param(q1,b"body_md5")
+    assert ok1 && std.bytes.eq(q1[a1..b1],b"ff")
+    let (_, _, ok2) = query_param(b"a=1&b=2",b"body_md5")
+    assert !ok2
+    let (_, _, ok3) = query_param(b"body_md5&a=1",b"body_md5")
+    assert !ok3
 }
 test "public channels" {
     let b = Book {}
@@ -219,4 +280,9 @@ test "channel and event gates" {
     assert valid_event("order:created")
     assert valid_event("Order created")
     assert valid_event("App\\Events\\OrderReady")
+    let p = Peer {}
+    reply_subscribed(mut p,"private-orders.7")
+    let want = std.bytes.Bytes.new()
+    ws_encode_frame_into(mut want,true,1u8,wire("pusher_internal:subscription_succeeded","private-orders.7","{}"),.None)
+    assert std.bytes.eq(p.tx.view_of(),want.view_of())
 }

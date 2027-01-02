@@ -34,6 +34,7 @@ typedef struct {
 } Shared;
 
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2, "atomic support");
+_Static_assert((SLOTS & (SLOTS - 1)) == 0, "power of two slots");
 _Static_assert(sizeof(Shared) <= METRICS_AT, "file size");
 static Shared *q;
 static int me, count, signals[MAX_WORKERS];
@@ -89,9 +90,10 @@ int32_t bs_send_all(const unsigned char *src, size_t n, const uint32_t *ends, si
     // Bounded try-lock. A failed operation has not reserved a slot. Yield now
     // and then: the owner may be waiting for this very CPU.
     unsigned tries = 0;
-    while (atomic_exchange_explicit(&q->gate, 1, memory_order_acquire)) {
+    while (atomic_load_explicit(&q->gate, memory_order_relaxed) ||
+           atomic_exchange_explicit(&q->gate, 1, memory_order_acquire)) {
         if (++tries == 256 * 64) return 0;
-        if (tries % 256 == 0)
+        if ((tries & 255u) == 0)
             sched_yield();
         else
             __builtin_ia32_pause();
@@ -106,19 +108,20 @@ int32_t bs_send_all(const unsigned char *src, size_t n, const uint32_t *ends, si
     from = 0;
     for (size_t i = 0; i < messages; i++) {
         size_t left = ends[i] - from;
-        q->slots[t % SLOTS].len = (uint32_t)left;
+        q->slots[t & (SLOTS - 1)].len = (uint32_t)left;
         while (left) {
             size_t part = left < PAYLOAD ? left : PAYLOAD;
-            memcpy(q->slots[t++ % SLOTS].data, src + from, part);
+            memcpy(q->slots[t++ & (SLOTS - 1)].data, src + from, part);
             from += part;
             left -= part;
         }
     }
     atomic_store_explicit(&q->tail.value, t, memory_order_release);
     atomic_store_explicit(&q->gate, 0, memory_order_release);
-    for (int i = 0; i < count; i++) {
+    for (int k = 1; k <= count; k++) {
+        int dst = (me + k) % count;
         int rc;
-        do rc = eventfd_write(signals[i], messages);
+        do rc = eventfd_write(signals[dst], messages);
         while (rc && errno == EINTR);
         if (rc) abort(); // notification failure invalidates the group
     }
@@ -131,19 +134,19 @@ int32_t bs_send(const unsigned char *src, size_t n) {
 }
 
 uint64_t bs_next(unsigned char *dst, size_t cap) {
-    bs_beat();
+    uint64_t r = atomic_load_explicit(&q->read[me].value, memory_order_relaxed);
+    if (atomic_load_explicit(&q->tail.value, memory_order_acquire) == r) return 0;
     eventfd_t one;
     int rc;
     do rc = eventfd_read(signals[me], &one);
     while (rc && errno == EINTR);
     if (rc && errno == EAGAIN) return 0;
     if (rc) abort();
-    uint64_t r = atomic_load_explicit(&q->read[me].value, memory_order_relaxed);
-    if (atomic_load_explicit(&q->tail.value, memory_order_acquire) == r) abort();
-    size_t n = q->slots[r % SLOTS].len;
+    bs_beat();
+    size_t n = q->slots[r & (SLOTS - 1)].len;
     if (!n || n > cap || n > MESSAGE) abort();
     for (size_t at = 0; at < n; at += PAYLOAD)
-        memcpy(dst + at, q->slots[r++ % SLOTS].data, n - at < PAYLOAD ? n - at : PAYLOAD);
+        memcpy(dst + at, q->slots[r++ & (SLOTS - 1)].data, n - at < PAYLOAD ? n - at : PAYLOAD);
     atomic_store_explicit(&q->read[me].value, r, memory_order_release);
     return n;
 }

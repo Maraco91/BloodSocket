@@ -5,6 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 blood check
 blood test
-blood build --release -o bin/bloodsocket
-cc -std=c11 -O2 -Wall -Wextra -Werror src/native/launcher.c -o bin/launcher
+blood build --release --opt 3 -o bin/bloodsocket
+cc -std=c11 -O3 -Wall -Wextra -Werror src/native/launcher.c -o bin/launcher
 (cd bin && sha256sum bloodsocket launcher > SHA256SUMS)

@@ -2,7 +2,7 @@
 namespace bloodsocket
 
 @derive(Copy)
-struct Member { channel: u64, index: u64, active: bool = true }
+struct Member { channel: u32, index: u32, active: bool = true }
 
 // A connection that has not finished its request yet. Stale once the slot is
 // empty, open, or taken by a later connection.
@@ -12,8 +12,8 @@ struct Arrival { slot: u64, at: u64 }
 struct Topic {
     name: str
     members: Vec<u32> = Vec.new()
-    holes: Vec<u64> = Vec.new()
 }
+
 
 struct Book {
     key: str = ""
@@ -21,8 +21,16 @@ struct Book {
     origins: Vec<str> = Vec.new()
     public_names: Vec<str> = Vec.new()
     rooms: Vec<Room> = Vec.new()
+    room_ids: Map<str,u64> = Map.new<str,u64>()
     pending: std.VecDeque<str> = std.VecDeque.new<str>()
     frame: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8206)
+    scratch: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512)
+    fds: Vec<u32> = Vec.filled(256u64,0u32)
+    skipped: Vec<u32> = Vec.filled(256u64,0u32)
+    batch_meta: Vec<u64> = Vec.filled(2u64,0u64)
+    ready: Vec<u8> = Vec.new()
+    status: Vec<i32> = Vec.filled(4096u64,0i32)
+    dead: Vec<u64> = Vec.new()
     ids: Map<str,u64> = Map.new<str,u64>()
     topics: Vec<Topic> = Vec.new()
     vacant: Vec<u64> = Vec.new()
@@ -47,45 +55,63 @@ fn join(mut b: Book, mut p: Peer, slot: u64, name: str) {
             at
         },
     }
-    for i in 0u64..p.topics.len() { if p.topics[i].channel == id { return } }
-    let off = b.topics[id].holes.pop() ?? b.topics[id].members.len()
-    if off == b.topics[id].members.len() { b.topics[id].members.push(slot.to_u32()) }
-    else { b.topics[id].members[off] = slot.to_u32() }
-    p.topics.push(Member { channel: id, index: off, active: !name.starts_with("presence-") })
+    for i in 0u64..p.topics.len() { if p.topics[i].channel.to_u64() == id { return } }
+    let off = b.topics[id].members.len()
+    b.topics[id].members.push(slot.to_u32())
+    if p.topics.len() == 0 && p.topics.cap() == 0 { p.topics = Vec.with_capacity(1) }
+    p.topics.push(Member { channel: id.to_u32(), index: off.to_u32(), active: !name.starts_with("presence-") })
 }
 
-fn unlink(mut b: Book, m: Member) {
-    let id = m.channel
-    b.topics[id].members[m.index] = 0
-    b.topics[id].holes.push(m.index)
-    if b.topics[id].holes.len() == b.topics[id].members.len() {
+fn unlink(mut b: Book, mut peers: Vec<Peer>, slot: u64, m: Member) {
+    let id = m.channel.to_u64()
+    let idx = m.index.to_u64()
+    let last_slot = b.topics[id].members.pop() ?? return
+    if idx < b.topics[id].members.len() {
+        b.topics[id].members[idx] = last_slot
+        let moved = last_slot.to_u64()
+        if moved != slot {
+            for j in 0u64..peers[moved].topics.len() {
+                if peers[moved].topics[j].channel.to_u64() == id {
+                    peers[moved].topics[j].index = idx.to_u32()
+                    break
+                }
+            }
+        }
+    }
+    if b.topics[id].members.len() == 0 {
         let _ = b.ids.remove(b.topics[id].name)
         b.topics[id] = Topic { name: "" }
         b.vacant.push(id)
     }
 }
 
-fn leave(mut b: Book, mut p: Peer, name: str) {
+fn leave(mut b: Book, mut peers: Vec<Peer>, slot: u64, name: str) {
     let .Some(id) = b.ids.get_cloned_str(name) else { return }
-    for i in 0u64..p.topics.len() {
-        if p.topics[i].channel == id {
-            let m = p.topics[i]
-            let _ = p.topics.swap_remove(i) ?? m
-            unlink(mut b,m)
+    for i in 0u64..peers[slot].topics.len() {
+        if peers[slot].topics[i].channel.to_u64() == id {
+            let m = peers[slot].topics[i]
+            let _ = peers[slot].topics.swap_remove(i) ?? m
+            unlink(mut b,mut peers,slot,m)
             return
         }
     }
 }
 
-fn detach(mut b: Book, mut p: Peer) {
-    for i in 0u64..p.topics.len() { unlink(mut b,p.topics[i]) }
-    p.topics.clear()
+fn detach(mut b: Book, mut peers: Vec<Peer>, slot: u64) {
+    while peers[slot].topics.len() > 0 {
+        let m = peers[slot].topics.pop() ?? break
+        unlink(mut b,mut peers,slot,m)
+    }
 }
+fn is_channel_byte(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 46 || c == 64 || c == 44 || c == 59 || c == 61
+}
+
+@overflow(wrap)
 fn topic_end(data: [u8]) -> u64 {
     let i = 4u64
     while i < data.len && data[i] != 32 {
-        let c = data[i]
-        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 46 || c == 64 || c == 44 || c == 59 || c == 61) { return 0 }
+        if !is_channel_byte(data[i]) { return 0 }
         i += 1
     }
     if i == 4 || i > 168 { 0 } else { i }
@@ -96,21 +122,41 @@ fn reply(mut p: Peer, text: str) {
     ws_encode_frame_into(mut p.tx,true,1,text,.None)
 }
 
-fn subscribed(p: Peer, b: Book, name: str, active: bool) -> bool {
-    let .Some(id) = b.ids.get_cloned_str(name) else { return false }
+fn subscribed_id(p: Peer, id: u64, active: bool) -> bool {
     for i in 0u64..p.topics.len() {
-        if p.topics[i].channel == id && (!active || p.topics[i].active) { return true }
+        if p.topics[i].channel.to_u64() == id && (!active || p.topics[i].active) { return true }
     }
     false
 }
 
-fn watch_writes(mut poll: std.sys.Poller, slot: u64) -> bool needs { std.sys.Poll } {
-    try {
-        std.sys.Poll.modify(mut poll,slot.to_i32(),std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
-        true
-    } catch { _ => false }
+fn subscribed(p: Peer, b: Book, name: str, active: bool) -> bool {
+    let .Some(id) = b.ids.get_cloned_str(name) else { return false }
+    subscribed_id(p,id,active)
 }
 
+fn ws_write_unmasked_header(mut out: std.bytes.Bytes, opcode: u8, n: u64) {
+    out.push_byte(0x80u8 | (opcode & 0x0f))
+    if n < 126u64 {
+        out.push_byte(n.to_u8())
+    } else if n <= 0xffffu64 {
+        out.push_byte(126u8)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push_byte(127u8)
+        out.push_u64_be(n)
+    }
+}
+
+fn watch_writes(mut p: Peer, mut poll: std.sys.Poller, slot: u64) -> bool needs { std.sys.Poll } {
+    if p.watch == Watch.Writable { return true }
+    try {
+        std.sys.Poll.modify(mut poll,slot.to_i32(),std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
+        p.watch = Watch.Writable
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+@inline(never)
 fn queue_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) -> bool needs { Native, std.sys.Poll } {
     if p.closing { return true }
     if !push_frame(mut p,slot,packet,mut poll) { return false }
@@ -125,7 +171,12 @@ fn goodbye(mut p: Peer, slot: u64, reason: [u8], mut poll: std.sys.Poller) -> bo
     if p.closing { return true }
     ws_encode_frame_into(mut p.tx,true,8,reason,.None)
     p.closing = true
-    watch_writes(mut poll,slot)
+    watch_writes(mut p,mut poll,slot)
+}
+
+@inline
+fn set_ready(mut ready: Vec<u8>, p: Peer, slot: u64) {
+    ready[slot] = if p.live && !p.closing && p.tx.len() == 0 { 1u8 } else { 0u8 }
 }
 
 fn push_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) -> bool needs { Native, std.sys.Poll } {
@@ -133,9 +184,9 @@ fn push_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) ->
         let n = Native.fallback(slot.to_i32(),packet)
         if n < 0 { return false }
         if n.to_u64() == packet.len { return true }
-        p.retry = packet.len - n.to_u64()
+        p.retry = (packet.len - n.to_u64()).to_u32()
         p.tx.push_bytes(packet[n.to_u64()..packet.len])
-        return watch_writes(mut poll,slot)
+        return watch_writes(mut p,mut poll,slot)
     }
     if p.tx.len()+packet.len > 131072 { Native.count(SLOW,1); return false }
     p.tx.push_bytes(packet)
@@ -144,74 +195,148 @@ fn push_frame(mut p: Peer, slot: u64, packet: [u8], mut poll: std.sys.Poller) ->
 
 // A CQE belongs to one fd, even if the kernel completes sends out of order.
 // No detach, descriptor reuse or frame mutation until every send is drained.
-fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut dead: Vec<u64>) -> u64 needs { std.sys.Poll } {
+@cold
+@overflow(wrap)
+fn recover(status: [i32], n: u64, packet: [u8], mut peers: Vec<Peer>, mut ready: Vec<u8>, mut poll: std.sys.Poller, mut dead: Vec<u64>) -> u64 needs { std.sys.Poll } {
     let waiting = 0u64
     for k in 0u64..n {
         let i = status[k*2].to_u64()
         let sent = status[k*2+1]
+        ready[i] = 0u8
         if sent < 0 { dead.push(i); continue }
         waiting += 1
         peers[i].tx.push_bytes(packet[sent.to_u64()..packet.len])
-        peers[i].retry = peers[i].tx.len()
-        if !watch_writes(mut poll,i) { dead.push(i) }
+        peers[i].retry = peers[i].tx.len().to_u32()
+        if !watch_writes(mut peers[i],mut poll,i) { dead.push(i) }
     }
     waiting
 }
 
-fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, except: str, message: str, target: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
-    let .Some(id) = b.ids.get_cloned_str(name) else { return }
-    b.frame.clear()
-    ws_encode_frame_into(mut b.frame,true,1,message,.None)
-    let dead: Vec<u64> = Vec.new()
-    let presence = name.starts_with("presence-")
+@cold
+@overflow(wrap)
+fn drain_skipped(skipped: [u32], count: u64, frame: [u8], mut peers: Vec<Peer>, mut ready: Vec<u8>, mut poll: std.sys.Poller, mut dead: Vec<u64>) -> (u64, u64) needs { Native, std.sys.Poll } {
+    let written = 0u64
+    let queued = 0u64
+    for k in 0u64..count {
+        let s = skipped[k].to_u64()
+        if !queue_frame(mut peers[s],s,frame,mut poll) { dead.push(s) }
+        else {
+            set_ready(mut ready,peers[s],s)
+            if peers[s].tx.len() == 0 { written += 1 }
+            else { queued += 1 }
+        }
+    }
+    (written, queued)
+}
+
+@inline(never)
+@overflow(wrap)
+fn fanout_frame(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, id: u64, except: [u8], target: [u8], presence: bool) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
+    b.dead.clear()
     let depth = Native.depth()
-    let fds: [u32;256] = [0u32;256]
-    let status: [i32;4096] = [0i32;4096]
     let used = 0u64
     let written = 0u64
     let late = 0u64
     let queued = 0u64
     let batched = b.frame.len() <= 16384
     if batched { assert Native.begin(b.frame.view_of()) == 1 }
-    for pos in 0u64..b.topics[id].members.len() {
-        let i = b.topics[id].members[pos].to_u64()
-        if i == 0 || peers[i].sid == except { continue }
-        if target != "" {
-            if peers[i].sid != target { continue }
-            for j in 0u64..peers[i].topics.len() {
-                if peers[i].topics[j].channel == id { peers[i].topics[j].active = true }
+    let has_except = except.len > 0 && !(except.len == 1 && except[0] == 45u8)
+    let has_target = target.len > 0
+    let members = b.topics[id].members.view_of()
+    if batched && !has_except && !has_target && !presence {
+        for pos in 0u64..members.len {
+            let i = members[pos].to_u64()
+            if b.ready[i] == 1u8 {
+                b.fds[used] = i.to_u32()
+                used += 1
+                if used == depth {
+                    let bad = Native.send_batch(b.fds.view_of()[0..used],mut b.skipped,mut b.batch_meta,mut b.status)
+                    written += b.batch_meta[0]
+                    late += bad
+                    if bad > 0 { queued += recover(b.status,bad,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead) }
+                    let skip_n = b.batch_meta[1]
+                    if skip_n > 0 {
+                        let (sw, sq) = drain_skipped(b.skipped,skip_n,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead)
+                        written += sw
+                        queued += sq
+                    }
+                    used = 0
+                }
+            } else if peers[i].closing { continue }
+            else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { b.dead.push(i) }
+            else {
+                set_ready(mut b.ready,peers[i],i)
+                if peers[i].tx.len() == 0 { written += 1 }
+                else { queued += 1 }
             }
-        } else if presence && !subscribed(peers[i],b,name,true) { continue }
-        if batched && !peers[i].closing && peers[i].tx.len() == 0 && Native.eligible(i.to_i32()) == 1 {
-            fds[used] = i.to_u32()
-            used += 1
-            if used == depth {
-                let bad = Native.batch(fds[0..used],mut status)
-                written += used
-                late += bad
-                if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
-                used = 0
+        }
+    } else {
+        for pos in 0u64..members.len {
+            let i = members[pos].to_u64()
+            if has_except && std.bytes.eq(peers[i].sid,except) { continue }
+            if has_target {
+                if !std.bytes.eq(peers[i].sid,target) { continue }
+                for j in 0u64..peers[i].topics.len() {
+                    if peers[i].topics[j].channel.to_u64() == id { peers[i].topics[j].active = true }
+                }
+            } else if presence && !subscribed_id(peers[i],id,true) { continue }
+            if batched && b.ready[i] == 1u8 {
+                b.fds[used] = i.to_u32()
+                used += 1
+                if used == depth {
+                    let bad = Native.send_batch(b.fds.view_of()[0..used],mut b.skipped,mut b.batch_meta,mut b.status)
+                    written += b.batch_meta[0]
+                    late += bad
+                    if bad > 0 { queued += recover(b.status,bad,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead) }
+                    let skip_n = b.batch_meta[1]
+                    if skip_n > 0 {
+                        let (sw, sq) = drain_skipped(b.skipped,skip_n,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead)
+                        written += sw
+                        queued += sq
+                    }
+                    used = 0
+                }
+            } else if peers[i].closing { continue }
+            else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { b.dead.push(i) }
+            else {
+                set_ready(mut b.ready,peers[i],i)
+                if peers[i].tx.len() == 0 { written += 1 }
+                else { queued += 1 }
             }
-        } else if peers[i].closing { continue }
-        else if !queue_frame(mut peers[i],i,b.frame.view_of(),mut poll) { dead.push(i) }
-        else if peers[i].tx.len() == 0 { written += 1 }
-        else { queued += 1 }
+        }
     }
     if used > 0 {
-        let bad = Native.batch(fds[0..used],mut status)
-        written += used
+        let bad = Native.send_batch(b.fds.view_of()[0..used],mut b.skipped,mut b.batch_meta,mut b.status)
+        written += b.batch_meta[0]
         late += bad
-        if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+        if bad > 0 { queued += recover(b.status,bad,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead) }
+        let skip_n = b.batch_meta[1]
+        if skip_n > 0 {
+            let (sw, sq) = drain_skipped(b.skipped,skip_n,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead)
+            written += sw
+            queued += sq
+        }
     }
     if batched {
-        let bad = Native.finish(mut status)
+        let bad = Native.finish(mut b.status)
         late += bad
-        if bad > 0 { queued += recover(status,bad,b.frame.view_of(),mut peers,mut poll,mut dead) }
+        if bad > 0 { queued += recover(b.status,bad,b.frame.view_of(),mut peers,mut b.ready,mut poll,mut b.dead) }
     }
     // With io_uring a batch also reports sends of the ones before it.
     Native.count(WRITTEN,written-late)
     Native.count(QUEUED,queued)
-    for j in 0u64..dead.len() { drop_peer(mut peers[dead[j]],mut b,dead[j],mut poll) }
+    for j in 0u64..b.dead.len() {
+        let dead_slot = b.dead[j]
+        drop_peer(mut peers,dead_slot,mut b,mut poll)
+    }
+}
+
+fn fanout(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, channel: str, except: [u8], target: [u8], message: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
+    let .Some(id) = b.ids.get_cloned_str(channel) else { return }
+    b.frame.clear()
+    ws_encode_frame_into(mut b.frame,true,1,message,.None)
+    let presence = channel.starts_with("presence-")
+    fanout_frame(mut b,mut peers,mut poll,id,except,target,presence)
 }
 
 // Presence changes wait here while the ring is busy. One queue for ADD and DEL:
@@ -229,6 +354,7 @@ fn flush(mut b: Book) needs { Native } {
 }
 
 // False when this worker has consumed every message in the ring.
+@inline(never)
 fn receive(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut inbox: [u8]) -> bool needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let n = Native.next(mut inbox)
     if n == 0 { return false }
@@ -236,39 +362,79 @@ fn receive(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, mut inbo
     else { dispatch(mut b,mut peers,mut poll,inbox[0..n]) }
     true
 }
-// The next word of a message. Channel names and socket ids have no spaces.
-fn word(data: [u8], mut at: u64) -> str {
-    let start = at
-    while at < data.len && data[at] != 32 { at += 1 }
-    let text = std.bytes.to_str(data[start..at]) ?? ""
-    if at < data.len { at += 1 }
-    text
-}
 // One publication for all its channels: PUB except channels split name... body.
 // The body is the event with a gap at split, where each channel name belongs.
-fn publication(channels: Vec<str>, except: str, event: str, data: str) -> str {
+fn write_publication(mut out: std.bytes.Bytes, channels: Vec<str>, except: str, event: str, data: str) {
     let e = std.json.encode(event)
-    let d = std.json.encode(data)
-    let head = "{\"event\":${e},\"channel\":"
-    let names = std.text.join(channels," ")
-    let count = channels.len()
-    let split = head.len
-    "PUB ${except} ${count} ${split} ${names} ${head},\"data\":${d}}"
+    // head is: {"event":<e>,"channel":
+    let split = 9u64 + e.len + 11u64
+    out.push_bytes(b"PUB ")
+    out.push_str(except)
+    out.push_byte(32u8)
+    out.push_u64(channels.len())
+    out.push_byte(32u8)
+    out.push_u64(split)
+    for i in 0u64..channels.len() {
+        out.push_byte(32u8)
+        out.push_str(channels[i])
+    }
+    out.push_bytes(b" {\"event\":")
+    out.push_str(e)
+    out.push_bytes(b",\"channel\":,\"data\":")
+    std.json.push_str(mut out,data)
+    out.push_byte(125u8)
 }
+fn publication(channels: Vec<str>, except: str, event: str, data: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + data.len)
+    write_publication(mut out,channels,except,event,data)
+    out.into_str() ?? ""
+}
+fn word_span(data: [u8], mut at: u64) -> (u64, u64) {
+    let start = at
+    let end = std.bytes.find_byte(data,at,data.len,32u8)
+    at = if end < data.len { end+1 } else { data.len }
+    (start, end)
+}
+@overflow(wrap)
+fn number_bytes(s: [u8]) -> u64 {
+    if s.len > 18 || s.len == 0 { return 0 }
+    let n = 0u64
+    for i in 0u64..s.len {
+        let c = s[i]
+        if c < 48 || c > 57 { return 0 }
+        n = n*10 + c.to_u64()-48
+    }
+    n
+}
+@overflow(wrap)
 fn deliver(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let at = 4u64
-    let except = word(data,mut at)
-    let count = number(word(data,mut at))
-    let split = number(word(data,mut at))
-    let names: Vec<str> = Vec.new()
-    for _ in 0u64..count { names.push(word(data,mut at)) }
+    let (ex_a, ex_b) = word_span(data,mut at)
+    let (cnt_a, cnt_b) = word_span(data,mut at)
+    let (spl_a, spl_b) = word_span(data,mut at)
+    let count = number_bytes(data[cnt_a..cnt_b])
+    let split = number_bytes(data[spl_a..spl_b])
+    let names_start = at
+    for _ in 0u64..count { let (_, _) = word_span(data,mut at) }
     if at+split > data.len { return }
-    let head = std.bytes.to_str(data[at..at+split]) ?? return
-    let tail = std.bytes.to_str(data[at+split..data.len]) ?? return
-    for i in 0u64..names.len() {
-        let name = names[i]
-        if b.ids.get_cloned_str(name) is .None { continue }
-        fanout(mut b,mut peers,mut poll,name,except,"${head}\"${name}\"${tail}","")
+    let head = data[at..at+split]
+    let tail = data[at+split..data.len]
+    let except = data[ex_a..ex_b]
+    let cur = names_start
+    for _ in 0u64..count {
+        let (na, nb) = word_span(data,mut cur)
+        let name = data[na..nb]
+        let .Some(id) = b.ids.lookup_bytes(name) else { continue }
+        let plen = head.len + 2 + name.len + tail.len
+        b.frame.clear()
+        ws_write_unmasked_header(mut b.frame,1u8,plen)
+        b.frame.push_bytes(head)
+        b.frame.push_byte(34u8)
+        b.frame.push_bytes(name)
+        b.frame.push_byte(34u8)
+        b.frame.push_bytes(tail)
+        let presence = std.bytes.starts_with(name,b"presence-")
+        fanout_frame(mut b,mut peers,mut poll,id,except,b"",presence)
     }
 }
 fn dispatch(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [u8]) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
@@ -286,12 +452,31 @@ fn dispatch(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, data: [
 
 test "dynamic membership" {
     let b = Book {}
-    let p = Peer {}
-    for i in 0u64..1024u64 { join(mut b,mut p,7,"topic-${i}") }
-    assert p.topics.len() == 1024
-    leave(mut b,mut p,"topic-64")
+    let peers: Vec<Peer> = Vec.new()
+    for _ in 0u64..12u64 { peers.push(Peer {}) }
+    for i in 0u64..1024u64 { join(mut b,mut peers[7],7,"topic-${i}") }
+    assert peers[7].topics.len() == 1024
+    leave(mut b,mut peers,7,"topic-64")
     assert b.ids.len() == 1023
-    detach(mut b,mut p)
+    detach(mut b,mut peers,7)
+    assert b.ids.len() == 0
+    // Verify swap-remove keeps Member.index coherent across multiple peers.
+    for s in 4u64..10u64 { join(mut b,mut peers[s],s,"shared") }
+    let .Some(tid) = b.ids.get_cloned_str("shared") else { assert false; return }
+    assert b.topics[tid].members.len() == 6
+    leave(mut b,mut peers,5,"shared")
+    leave(mut b,mut peers,4,"shared")
+    leave(mut b,mut peers,9,"shared")
+    assert b.topics[tid].members.len() == 3
+    for pos in 0u64..b.topics[tid].members.len() {
+        let s = b.topics[tid].members[pos].to_u64()
+        assert peers[s].topics.len() == 1
+        assert peers[s].topics[0].channel.to_u64() == tid
+        assert peers[s].topics[0].index.to_u64() == pos
+    }
+    detach(mut b,mut peers,6)
+    detach(mut b,mut peers,7)
+    detach(mut b,mut peers,8)
     assert b.ids.len() == 0
 }
 test "publication words" {
@@ -301,12 +486,36 @@ test "publication words" {
     let msg = publication(names,"12.34","a b","{\"x\":1}")
     assert msg == "PUB 12.34 2 25 news private-a.1 {\"event\":\"a b\",\"channel\":,\"data\":\"{\\\"x\\\":1}\"}"
     let at = 4u64
-    assert word(msg,mut at) == "12.34"
-    assert word(msg,mut at) == "2"
-    assert word(msg,mut at) == "25"
-    assert word(msg,mut at) == "news"
-    assert word(msg,mut at) == "private-a.1"
+    let (a0, b0) = word_span(msg,mut at)
+    assert std.bytes.eq(msg[a0..b0],b"12.34")
+    let (a1, b1) = word_span(msg,mut at)
+    assert number_bytes(msg[a1..b1]) == 2
+    let (a2, b2) = word_span(msg,mut at)
+    assert number_bytes(msg[a2..b2]) == 25
+    let (a3, b3) = word_span(msg,mut at)
+    assert std.bytes.eq(msg[a3..b3],b"news")
+    let (a4, b4) = word_span(msg,mut at)
+    assert std.bytes.eq(msg[a4..b4],b"private-a.1")
     assert at+25 < msg.len && msg.byte(at) == 123
+}
+test "ready bitset invariant" {
+    let ready: Vec<u8> = Vec.filled(4u64, 0u8)
+    let p = Peer { live: true }
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 1u8
+    p.tx.push_bytes(b"queued")
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
+    p.tx = std.bytes.Bytes.new()
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 1u8
+    p.closing = true
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
+    p.closing = false
+    p.live = false
+    set_ready(mut ready, p, 1u64)
+    assert ready[1] == 0u8
 }
 test "channel grammar" {
     assert topic_end(b"PUB orders.it-1 value") == 15

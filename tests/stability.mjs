@@ -1,7 +1,7 @@
 // Regressions for overload and limits. Run all, or name them:
 //   bash tests/run.sh stability flood burst descriptors room presence events
 //   bash tests/run.sh stability crash frozen healthy unsigned unfinished renew restart
-//   bash tests/run.sh stability atomic payload listener certificate address stop metrics
+//   bash tests/run.sh stability atomic payload listener certificate address stop metrics slow
 import WebSocket from 'ws'
 import {connect as tcp} from 'node:net'
 import {connect as tls} from 'node:tls'
@@ -508,6 +508,71 @@ const tests={
     assert.deepEqual(slow.got,all.slice(0,slow.got.length))
     await stop()
     return `${n} events of 10 KB in order to a fast client, its slow neighbour out after ${slow.got.length}, ${written} sends written and ${queued} queued`
+  },
+  // A paused client that queues bytes below the 128 KiB drop cap must keep strict
+  // FIFO order while new events arrive (ready[] stays clear) and drain to completion
+  // on resume without sending anything back (Watch.Writable resumes the partial write).
+  async slow(){
+    const {tls:port,stop}=await node(1,{BS_METRICS_TOKEN:token})
+    const fast=await open(port),slow=await open(port)
+    for(const c of [fast,slow]){
+      c.join('private-orders.7')
+      assert.equal(await answer(c),'pusher_internal:subscription_succeeded')
+      c.got=[]
+      c.ws.on('message',b=>c.got.push(JSON.parse(b).event))
+    }
+    slow.ws._socket.pause()
+    slow.ws.pause()
+    let n=0,queued=0
+    while(queued<2){
+      const body=JSON.stringify({name:'E'+n++,channel:'private-orders.7',data:'q'.repeat(10000)}),c=await raw(port)
+      c.socket.write(sign(body)+body)
+      assert.equal(await c.status(),200)
+      if(n%8===0){
+        queued=(await numbers(port))['sends_total{result="queued"}']
+        assert(n<4000,'slow client never queued')
+      }
+    }
+    // Client is backpressured with non-empty p.tx but below the 128 KiB drop cap.
+    // Publish more events that must queue behind p.tx rather than bypass via bs_send_batch.
+    for(let i=0;i<5;i++){
+      assert.equal(await post(port,'E'+n++,'private-orders.7','r'.repeat(2000)),200)
+    }
+    const beforeResume=await numbers(port)
+    assert.equal(beforeResume['dropped_clients_total{reason="slow"}'],0,'dropped before resume')
+    assert(beforeResume['sends_total{result="queued"}']>=queued+5,'later events bypassed p.tx queue')
+    // Resume reading ONLY (do not send any frame from client) so Watch.Writable must drive drain.
+    slow.ws._socket.resume()
+    slow.ws.resume()
+    const all=Array.from({length:n},(_,i)=>'E'+i)
+    await until(()=>fast.got.length===n&&slow.got.length===n,8000)
+    assert.equal(slow.closed,false,'slow client closed on resume')
+    assert.deepEqual(slow.got,all)
+    // After draining, ready[] and Watch.Readable must recover cleanly for subsequent events and pings.
+    for(let i=0;i<5;i++)assert.equal(await post(port,'E'+n++,'private-orders.7','{}'),200)
+    const after=Array.from({length:n},(_,i)=>'E'+i)
+    await until(()=>slow.got.length===n,5000)
+    assert.deepEqual(slow.got,after)
+    slow.send('pusher:ping',{})
+    await until(()=>slow.got.includes('pusher:pong'),5000)
+    assert.equal((await numbers(port))['dropped_clients_total{reason="slow"}'],0)
+    // Phase 2: pause again and push > 160 KiB beyond backpressure; ready[] must stay 0
+    // while p.tx is non-empty so push_frame enforces the 128 KiB cap instead of bypassing via bs_send_batch.
+    slow.ws._socket.pause()
+    slow.ws.pause()
+    const baseQueued=(await numbers(port))['sends_total{result="queued"}']
+    let over=0,dropped=0
+    while(over<4000&&!dropped){
+      const body=JSON.stringify({batch:Array.from({length:10},()=>({name:'D'+over++,channel:'private-orders.7',data:'x'.repeat(10000)}))}),c=await raw(port)
+      c.socket.write(sign(body,'/apps/'+cfg.app+'/batch_events')+body)
+      assert.equal(await c.status(),200)
+      const cur=await numbers(port)
+      dropped=cur['dropped_clients_total{reason="slow"}']
+      if(cur['sends_total{result="queued"}']-baseQueued>24)assert.equal(dropped,1,'queued past 128 KiB without dropping slow client')
+    }
+    assert.equal(dropped,1,'slow client was never dropped past 128 KiB')
+    await stop()
+    return `${n} ordered events drained on resume (${beforeResume['sends_total{result="queued"}']} queued), then dropped cleanly past 128 KiB`
   },
   // BS_PER_IP counts an address over all the workers, and gives a place back when a
   // connection ends. This computer never counts: the app or a proxy may be on it.

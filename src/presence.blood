@@ -3,7 +3,7 @@ namespace bloodsocket
 // Each worker consumes ADD and DEL in the same ring order. Each subscription
 // becomes active at its ADD watermark, after its snapshot has been queued.
 struct Occupant { sid: str, uid: str, info: str }
-struct Room { name: str, members: Vec<Occupant> = Vec.new() }
+struct Room { name: str, members: Vec<Occupant> = Vec.new(), uid_counts: Map<str,u64> = Map.new<str,u64>() }
 
 fn user_id(c: std.json.Cursor) -> str fails { std.json.Bad } {
     let v = c.field("user_id")?
@@ -16,69 +16,107 @@ fn valid_member(raw: str) -> bool fails { std.json.Bad } {
     id.len > 0 && id.len <= 128 && id != "__proto__" && id != "constructor" && id != "prototype" && info.len > 0 && info[0] == 123
 }
 fn snapshot(room: Room) -> str {
-    let ids: Vec<str> = Vec.new()
-    let fields: Vec<str> = Vec.new()
+    let seen: Set<str> = Set.with_capacity<str>(room.uid_counts.len())
+    let ids_buf = std.bytes.Bytes.with_capacity(room.uid_counts.len() * 16 + 16)
+    let hash_buf = std.bytes.Bytes.with_capacity(room.uid_counts.len() * 64 + 32)
+    let count = 0u64
     for i in 0u64..room.members.len() {
+        if !seen.insert_str_view(room.members[i].uid) { continue }
         let quoted = std.json.encode(room.members[i].uid)
-        if ids.contains(quoted) { continue }
-        let info = room.members[i].info
-        fields.push("${quoted}:${info}")
-        ids.push(move quoted)
+        if count > 0 {
+            ids_buf.push_byte(44u8)
+            hash_buf.push_byte(44u8)
+        }
+        ids_buf.push_str(quoted)
+        hash_buf.push_str(quoted)
+        hash_buf.push_byte(58u8)
+        hash_buf.push_str(room.members[i].info)
+        count += 1
     }
-    let count = ids.len()
-    let list = std.text.join(ids,",")
-    let hash = std.text.join(fields,",")
-    "{\"presence\":{\"count\":${count},\"ids\":[${list}],\"hash\":{${hash}}}}"
+    let out = std.bytes.Bytes.with_capacity(48 + ids_buf.len() + hash_buf.len())
+    out.push_bytes(b"{\"presence\":{\"count\":")
+    out.push_u64(count)
+    out.push_bytes(b",\"ids\":[")
+    out.push_bytes(ids_buf.view_of())
+    out.push_bytes(b"],\"hash\":{")
+    out.push_bytes(hash_buf.view_of())
+    out.push_bytes(b"}}}")
+    out.into_str() ?? ""
 }
 // A full room refuses this subscription only. Echo reports it through .error().
+@cold
 fn refuse(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } {
     let .Some(id) = b.ids.get_cloned_str(name) else { return }
     for j in 0u64..b.topics[id].members.len() {
         let k = b.topics[id].members[j].to_u64()
-        if k == 0 || peers[k].sid != sid { continue }
-        leave(mut b,mut peers[k],name)
+        if peers[k].sid != sid { continue }
+        leave(mut b,mut peers,k,name)
         let packet = std.bytes.Bytes.new()
         let text = wire("pusher:subscription_error",name,"{\"type\":\"LimitReached\",\"error\":\"presence channel is full\",\"status\":4004}")
         ws_encode_frame_into(mut packet,true,1,text,.None)
-        if !queue_frame(mut peers[k],k,packet.view_of(),mut poll) { drop_peer(mut peers[k],mut b,k,mut poll) }
+        if !queue_frame(mut peers[k],k,packet.view_of(),mut poll) { drop_peer(mut peers,k,mut b,mut poll) }
+        else { set_ready(mut b.ready,peers[k],k) }
         return
     }
 }
+@cold
 fn change_room(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller, name: str, sid: str, raw: str, add: bool) needs { Native, std.sys.Poll, std.sys.Net, std.os.Libc } fails { std.json.Bad } {
-    let idx = 0u64
-    while idx < b.rooms.len() && b.rooms[idx].name != name { idx += 1 }
-    if idx == b.rooms.len() {
-        if !add { return }
-        b.rooms.push(Room { name: name.clone() })
+    let idx = match b.room_ids.get_cloned_str(name) {
+        .Some(found) => found,
+        .None => {
+            if !add { return }
+            let at = b.rooms.len()
+            b.rooms.push(Room { name: name.clone() })
+            b.room_ids.insert(name.clone(),at)
+            at
+        },
     }
     if add {
         let m = std.json.Cursor.new(raw)
         let uid = user_id(m)?
         let info = std.bytes.to_str(m.field("user_info")?.raw()?) ?? "{}"
-        let users: Vec<str> = Vec.new()
-        for i in 0u64..b.rooms[idx].members.len() {
-            let id = b.rooms[idx].members[i].uid
-            if !users.contains(id) { users.push(id.clone()) }
-        }
-        let fresh = !users.contains(uid)
-        if (fresh && users.len() >= 100) || b.rooms[idx].members.len() >= 512 {
+        let prev = b.rooms[idx].uid_counts.get_cloned_str(uid) ?? 0u64
+        let fresh = prev == 0
+        if (fresh && b.rooms[idx].uid_counts.len() >= 100) || b.rooms[idx].members.len() >= 512 {
             refuse(mut b,mut peers,mut poll,name,sid)
             return
         }
+        b.rooms[idx].uid_counts.insert(uid.clone(),prev + 1)
         b.rooms[idx].members.push(Occupant { sid: sid.clone(), uid: uid.clone(), info: info.clone() })
         let body = snapshot(b.rooms[idx])
-        if fresh { fanout(mut b,mut peers,mut poll,name,sid,wire("pusher_internal:member_added",name,raw),"") }
-        fanout(mut b,mut peers,mut poll,name,"",wire("pusher_internal:subscription_succeeded",name,body),sid)
+        if fresh { fanout(mut b,mut peers,mut poll,name,sid,b"",wire("pusher_internal:member_added",name,raw)) }
+        fanout(mut b,mut peers,mut poll,name,b"",sid,wire("pusher_internal:subscription_succeeded",name,body))
     } else {
         let at = 0u64
         while at < b.rooms[idx].members.len() && b.rooms[idx].members[at].sid != sid { at += 1 }
         if at == b.rooms[idx].members.len() { return }
         let uid = b.rooms[idx].members[at].uid.clone()
         let _ = b.rooms[idx].members.swap_remove(at) ?? return
-        for i in 0u64..b.rooms[idx].members.len() { if b.rooms[idx].members[i].uid == uid { return } }
-        if b.rooms[idx].members.len() == 0 { let _ = b.rooms.swap_remove(idx) ?? return }
+        let prev = b.rooms[idx].uid_counts.get_cloned_str(uid) ?? 1u64
+        if prev > 1 {
+            b.rooms[idx].uid_counts.insert(uid.clone(),prev - 1)
+            return
+        }
+        let _ = b.rooms[idx].uid_counts.remove(uid)
+        if b.rooms[idx].members.len() == 0 {
+            let _ = b.room_ids.remove(name)
+            let _ = b.rooms.swap_remove(idx) ?? return
+            if idx < b.rooms.len() {
+                b.room_ids.insert(b.rooms[idx].name.clone(),idx)
+            }
+        }
         let quoted = std.json.encode(uid)
         let body = "{\"user_id\":${quoted}}"
-        fanout(mut b,mut peers,mut poll,name,sid,wire("pusher_internal:member_removed",name,body),"")
+        fanout(mut b,mut peers,mut poll,name,sid,b"",wire("pusher_internal:member_removed",name,body))
     }
+}
+
+test "presence snapshot" {
+    let r = Room { name: "presence-a" }
+    r.members.push(Occupant { sid: "1.1", uid: "alice", info: "{\"n\":1}" })
+    r.members.push(Occupant { sid: "1.2", uid: "bob", info: "{\"n\":2}" })
+    r.members.push(Occupant { sid: "1.3", uid: "alice", info: "{\"n\":1}" })
+    r.uid_counts.insert("alice",2)
+    r.uid_counts.insert("bob",1)
+    assert snapshot(r) == "{\"presence\":{\"count\":2,\"ids\":[\"alice\",\"bob\"],\"hash\":{\"alice\":{\"n\":1},\"bob\":{\"n\":2}}}}"
 }

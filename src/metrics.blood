@@ -25,6 +25,7 @@ fn line(mut page: str, name: str, label: str, what: u32) needs { Native } {
     page.push("bloodsocket_${name}${label} ${n}\n")
 }
 
+@cold
 fn metrics() -> str needs { Native } {
     let page = ""
     title(mut page,"connections","gauge","Open WebSocket connections.")
