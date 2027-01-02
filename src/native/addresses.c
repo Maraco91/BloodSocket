@@ -5,7 +5,9 @@
 #include <arpa/inet.h>
 #include <limits.h>
 #include <netinet/in.h>
-#include <openssl/hmac.h>
+#include <openssl/core_names.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,8 @@
 static _Atomic uint32_t (*rows)[IP_COLUMNS];
 static uint64_t *marks; // the counters of each connection, 0 when it has none
 static const char *secret;
+static EVP_MAC *ip_mac;
+static EVP_MAC_CTX *ip_ctx;
 static int limit;
 
 int ip_init(void) {
@@ -31,28 +35,32 @@ int ip_init(void) {
     int shared = getenv("BS_RING_ID") != NULL;
     rows = mmap(NULL, IP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED | (shared ? 0 : MAP_ANONYMOUS), shared ? 3 : -1,
                 shared ? IP_AT : 0);
-    return marks && rows != MAP_FAILED;
+    if (!marks || rows == MAP_FAILED || !secret) return 0;
+    ip_mac = EVP_MAC_fetch(NULL, "HMAC", NULL);
+    ip_ctx = ip_mac ? EVP_MAC_CTX_new(ip_mac) : NULL;
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, "SHA256", 0),
+        OSSL_PARAM_construct_end(),
+    };
+    return ip_ctx && EVP_MAC_init(ip_ctx, (const unsigned char *)secret, strlen(secret), params);
 }
 
 // IPv4, or the first half of IPv6, which is what one customer gets. 0 for this computer:
 // the app that publishes may be here, or a proxy with all the clients behind it.
-static int address(int fd, unsigned char who[16], char text[INET6_ADDRSTRLEN]) {
-    struct sockaddr_storage s;
-    socklen_t n = sizeof s;
+static int address(int fd, unsigned char who[16], struct sockaddr_storage *s) {
+    socklen_t n = sizeof *s;
     memset(who, 0, 16);
-    if (getpeername(fd, (struct sockaddr *)&s, &n)) return 0;
-    if (s.ss_family == AF_INET6) {
-        struct in6_addr *a = &((struct sockaddr_in6 *)&s)->sin6_addr;
-        inet_ntop(AF_INET6, a, text, INET6_ADDRSTRLEN);
+    if (getpeername(fd, (struct sockaddr *)s, &n)) return 0;
+    if (s->ss_family == AF_INET6) {
+        struct in6_addr *a = &((struct sockaddr_in6 *)s)->sin6_addr;
         if (IN6_IS_ADDR_LOOPBACK(a)) return 0;
         if (!IN6_IS_ADDR_V4MAPPED(a)) {
             memcpy(who, a, 8);
             return 1;
         }
         memcpy(who + 12, (unsigned char *)a + 12, 4);
-    } else if (s.ss_family == AF_INET) {
-        struct in_addr *a = &((struct sockaddr_in *)&s)->sin_addr;
-        inet_ntop(AF_INET, a, text, INET6_ADDRSTRLEN);
+    } else if (s->ss_family == AF_INET) {
+        struct in_addr *a = &((struct sockaddr_in *)s)->sin_addr;
         memcpy(who + 12, a, 4);
     } else
         return 0;
@@ -71,11 +79,16 @@ void ip_leave(int fd) {
 // Before TLS, so that a refused connection costs almost nothing.
 int ip_enter(int fd) {
     static time_t last;
-    unsigned char who[16], hash[EVP_MAX_MD_SIZE];
-    char text[INET6_ADDRSTRLEN];
-    unsigned size, fewest = UINT_MAX;
-    if (!limit || !address(fd, who, text)) return 1;
-    if (!HMAC(EVP_sha256(), secret, (int)strlen(secret), who, sizeof who, hash, &size)) return 0;
+    unsigned char who[16], hash[32];
+    struct sockaddr_storage peer;
+    size_t size = 0;
+    unsigned fewest = UINT_MAX;
+    if (!limit || !address(fd, who, &peer)) return 1;
+    if (!EVP_MAC_init(ip_ctx, NULL, 0, NULL) || !EVP_MAC_update(ip_ctx, who, sizeof who) ||
+        !EVP_MAC_final(ip_ctx, hash, &size, sizeof hash) || size != 32) {
+        ERR_clear_error();
+        return 0;
+    }
     memcpy(&marks[fd], hash, sizeof marks[fd]);
     marks[fd] |= 1ULL << 63;
     for (int i = 0; i < IP_ROWS; i++) {
@@ -86,6 +99,11 @@ int ip_enter(int fd) {
     ip_leave(fd);
     time_t now = time(NULL);
     if (now - last >= 60) {
+        char text[INET6_ADDRSTRLEN] = "?";
+        if (peer.ss_family == AF_INET6)
+            inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&peer)->sin6_addr, text, sizeof text);
+        else if (peer.ss_family == AF_INET)
+            inet_ntop(AF_INET, &((struct sockaddr_in *)&peer)->sin_addr, text, sizeof text);
         last = now;
         fprintf(stderr, "connection refused: %s already has %d, see BS_PER_IP\n", text, limit);
     }

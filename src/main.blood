@@ -3,49 +3,52 @@ namespace bloodsocket
 
 pub fn is_ows(c: u8) -> bool { c == 32 || c == 9 }
 
-fn header(rx: [u8], name: str) -> str {
+fn has_upgrade_token(val: [u8]) -> bool {
     let i = 0u64
-    while i < rx.len {
-        let start = i
-        while i < rx.len && rx[i] != 13 { i += 1 }
-        let colon = start
-        while colon < i && rx[colon] != 58 { colon += 1 }
-        if colon < i && std.bytes.eq_ignore_ascii_case(rx, start, colon, name) {
-            let a = colon + 1
-            let b = i
-            while a < b && is_ows(rx[a]) { a += 1 }
-            while b > a && is_ows(rx[b-1]) { b -= 1 }
-            return std.bytes.to_str(rx[a..b]) ?? ""
-        }
-        i += 2
+    while i < val.len {
+        let comma = std.bytes.find_byte(val,i,val.len,44u8)
+        let a = i
+        let b = comma
+        while a < b && is_ows(val[a]) { a += 1 }
+        while b > a && is_ows(val[b-1]) { b -= 1 }
+        if std.bytes.eq_ignore_ascii_case(val,a,b,"upgrade") { return true }
+        if comma == val.len { break }
+        i = comma + 1
     }
-    ""
+    false
 }
 
+
+@derive(Copy, std.Eq)
+enum Watch { Readable, Writable }
 
 struct Peer {
     topics: Vec<Member> = Vec.new()
     rx: std.bytes.Bytes = std.bytes.Bytes.new()
     tx: std.bytes.Bytes = std.bytes.Bytes.new()
     sid: str = ""
+    touched: u64 = 0
+    second: u64 = 0
+    retry: u32 = 0
+    need: u32 = 0
+    status: u16 = 0
+    whispers: u16 = 0
     open: bool = false
     closing: bool = false
     live: bool = false
-    retry: u64 = 0
-    touched: u64 = 0
-    second: u64 = 0
-    whispers: u64 = 0
-    need: u64 = 0
-    status: u64 = 0
+    watch: Watch = Watch.Readable
 }
 
 fn answer(mut p: Peer, status: u64) -> bool {
-    p.tx.push_str("HTTP/1.1 ${status} Response\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}")
+    p.tx.push_bytes(b"HTTP/1.1 ")
+    p.tx.push_u64(status)
+    p.tx.push_bytes(b" Response\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}")
     p.closing = true
     true
 }
 // A page that is not in BS_ORIGINS. The log names it, at most once a minute. The
 // name comes from outside: a line break in it would let anybody forge a line.
+@cold
 fn stranger(mut p: Peer, mut names: Book, origin: str) -> bool needs { Native, std.os.Libc } {
     let now = Native.time()
     if now >= names.told+60 {
@@ -64,124 +67,197 @@ fn stranger(mut p: Peer, mut names: Book, origin: str) -> bool needs { Native, s
 }
 // A refused body is counted and thrown away, never collected. Answering only at
 // its end lets an honest client with a wrong secret read the 401.
+@cold
 fn discard(mut p: Peer) -> bool needs { Native } {
     let n = p.rx.len()
     p.rx = std.bytes.Bytes.new()
-    if p.need > n { p.need -= n; return true }
-    published(p.status)
-    answer(mut p,p.status)
+    if p.need.to_u64() > n { p.need -= n.to_u32(); return true }
+    published(p.status.to_u64())
+    answer(mut p,p.status.to_u64())
 }
 
-fn consume(mut p: Peer, mut names: Book, slot: u64) -> bool needs { Native, std.os.Libc } {
-    let pos = 0u64
-    let n = p.rx.len()
-    if !p.open {
-        if p.status != 0 { return discard(mut p) }
-        if p.need > n { return true }
-        while pos+4 <= n && !p.rx.view_of()[pos..pos+4].eq(b"\r\n\r\n") { pos += 1 }
-        if pos > 8192 { return false }
-        if pos+4 > n { return true }
-        pos += 4
-        let h = p.rx.view_of()[0..pos]
-        let head = std.bytes.to_str(h) ?? return false
-        let line = head.split("\r\n")[0].split(" ")
-        if line.len() != 3 || line[2] != "HTTP/1.1" || header(h,"Transfer-Encoding") != "" { return false }
-        if line[0] == "GET" && line[1] == "/healthz" {
-            p.tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
-            p.closing = true
-            return true
-        }
-        if line[0] == "GET" && line[1] == "/metrics" {
-            let reader = Native.reader(header(h,"Authorization"))
-            if reader != 1 { return answer(mut p,if reader == 0 { 401u64 } else { 404u64 }) }
-            let page = metrics()
-            let size = page.len
-            p.tx.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nConnection: close\r\nContent-Length: ${size}\r\n\r\n${page}")
-            p.closing = true
-            return true
-        }
-        if line[0] == "POST" {
-            let size = number(header(h,"Content-Length"))
-            if size == 0 || size > 163840 { return false }
-            if p.need == 0 {
-                p.need = pos+size
-                p.status = refusal(names,line[1])
-                if p.status != 0 { return discard(mut p) }
-                if p.need > n { return true }
+@inline(never)
+fn consume_http(mut p: Peer, slot: u64, mut names: Book, n: u64) -> i64 needs { Native, std.os.Libc } {
+    if p.status != 0 { return if discard(mut p) { -2i64 } else { -1i64 } }
+    if p.need.to_u64() > n { return -2i64 }
+    let limit = if n < 8196u64 { n } else { 8196u64 }
+    let found = std.bytes.find(p.rx.view_of(),0u64,limit,b"\r\n\r\n")
+    if found == limit {
+        if n >= 8196u64 { return -1i64 }
+        return -2i64
+    }
+    let pos = found + 4
+    let h = p.rx.view_of()[0..pos]
+    if !std.bytes.is_valid_utf8(h) { return -1i64 }
+    let eol = std.bytes.find(h,0u64,pos,b"\r\n")
+    if eol == pos { return -1i64 }
+    let sp1 = std.bytes.find_byte(h,0u64,eol,32u8)
+    if sp1 == eol { return -1i64 }
+    let sp2 = std.bytes.find_byte(h,sp1+1,eol,32u8)
+    if sp2 == eol || std.bytes.find_byte(h,sp2+1,eol,32u8) != eol { return -1i64 }
+    if !std.bytes.eq(h[sp2+1..eol],b"HTTP/1.1") { return -1i64 }
+    let method = h[0..sp1]
+    let target = h[sp1+1..sp2]
+    let has_te = false
+    let cl_a = 0u64; let cl_b = 0u64; let has_cl = false
+    let au_a = 0u64; let au_b = 0u64; let has_au = false
+    let or_a = 0u64; let or_b = 0u64; let has_or = false
+    let co_a = 0u64; let co_b = 0u64; let has_co = false
+    let up_a = 0u64; let up_b = 0u64; let has_up = false
+    let ve_a = 0u64; let ve_b = 0u64; let has_ve = false
+    let ke_a = 0u64; let ke_b = 0u64; let has_ke = false
+    let hi = eol + 2
+    while hi < pos {
+        let line_end = std.bytes.find_byte(h,hi,pos,13u8)
+        let colon = std.bytes.find_byte(h,hi,line_end,58u8)
+        if colon < line_end {
+            let va = colon + 1
+            let vb = line_end
+            while va < vb && is_ows(h[va]) { va += 1 }
+            while vb > va && is_ows(h[vb-1]) { vb -= 1 }
+            let klen = colon - hi
+            if klen == 17 && !has_te && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Transfer-Encoding") {
+                if va < vb { has_te = true }
+            } else if klen == 14 && !has_cl && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Content-Length") {
+                cl_a = va; cl_b = vb; has_cl = true
+            } else if klen == 13 && !has_au && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Authorization") {
+                au_a = va; au_b = vb; has_au = true
+            } else if klen == 6 && !has_or && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Origin") {
+                or_a = va; or_b = vb; has_or = true
+            } else if klen == 10 && !has_co && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Connection") {
+                co_a = va; co_b = vb; has_co = true
+            } else if klen == 7 && !has_up && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Upgrade") {
+                up_a = va; up_b = vb; has_up = true
+            } else if klen == 21 && !has_ve && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Sec-WebSocket-Version") {
+                ve_a = va; ve_b = vb; has_ve = true
+            } else if klen == 17 && !has_ke && std.bytes.eq_ignore_ascii_case(h,hi,colon,"Sec-WebSocket-Key") {
+                ke_a = va; ke_b = vb; has_ke = true
             }
-            let status = post(names,line[1],p.rx.view_of()[pos..pos+size]) ?? 400u64
-            published(status)
-            return answer(mut p,status)
         }
-        let appkey = names.key
-        let origin = header(h,"Origin")
-        if line[0] != "GET" || line[1].split("?")[0] != "/app/${appkey}" { return false }
-        if origin != "" && !names.origins.contains(origin) { return stranger(mut p,mut names,origin) }
-        let tokens = header(h,"Connection").split(",")
-        let upgrade = false
-        for i in 0u64..tokens.len() { if tokens[i].trim().eq_ignore_ascii_case("upgrade") { upgrade = true } }
-        if !upgrade { return false }
-        if !header(h,"Upgrade").eq_ignore_ascii_case("websocket") || header(h,"Sec-WebSocket-Version") != "13" { return false }
-        let key = websocket_accept_key(header(h,"Sec-WebSocket-Key"))
-        if key == "" { return false }
-        p.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n")
-        let x = Native.random() % 1000000000
-        let y = Native.random() % 1000000000
-        p.sid = "${x}.${y}"
-        let sid = p.sid
-        let data = std.json.encode("{\"socket_id\":\"${sid}\",\"activity_timeout\":30}")
-        reply(mut p,"{\"event\":\"pusher:connection_established\",\"data\":${data}}")
-        p.open = true
-        names.waiting -= 1
-        let _ = Native.compact(slot.to_i32())
+        hi = line_end + 2
+    }
+    if has_te { return -1i64 }
+    if std.bytes.eq(method,b"GET") && std.bytes.eq(target,b"/healthz") {
+        p.tx.push_bytes(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+        p.closing = true
+        return -2i64
+    }
+    if std.bytes.eq(method,b"GET") && std.bytes.eq(target,b"/metrics") {
+        let reader = Native.reader(if has_au { h[au_a..au_b] } else { h[0..0] })
+        if reader != 1 { return if answer(mut p,if reader == 0 { 401u64 } else { 404u64 }) { -2i64 } else { -1i64 } }
+        let page = metrics()
+        let size = page.len
+        p.tx.push_bytes(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nConnection: close\r\nContent-Length: ")
+        p.tx.push_u64(size)
+        p.tx.push_bytes(b"\r\n\r\n")
+        p.tx.push_str(page)
+        p.closing = true
+        return -2i64
+    }
+    if std.bytes.eq(method,b"POST") {
+        let size = if has_cl { number_bytes(h[cl_a..cl_b]) } else { 0u64 }
+        if size == 0 || size > 163840 { return -1i64 }
+        if p.need == 0 {
+            p.need = (pos+size).to_u32()
+            p.status = refusal(mut names,target).to_u16()
+            if p.status != 0 { return if discard(mut p) { -2i64 } else { -1i64 } }
+            if p.need.to_u64() > n { return -2i64 }
+        }
+        let status = post(target,p.rx.view_of()[pos..pos+size]) ?? 400u64
+        published(status)
+        return if answer(mut p,status) { -2i64 } else { -1i64 }
+    }
+    let qpos = std.bytes.find_byte(target,0u64,target.len,63u8)
+    let klen = names.key.len
+    if !std.bytes.eq(method,b"GET") || qpos != 5 + klen || !std.bytes.eq(target[0..5],b"/app/") || !std.bytes.eq(target[5..qpos],names.key) { return -1i64 }
+    if has_or && or_a < or_b {
+        let orig = h[or_a..or_b]
+        let allowed = for i in 0u64..names.origins.len() {
+            if std.bytes.eq(names.origins[i],orig) { break true }
+        } else { false }
+        if !allowed { return if stranger(mut p,mut names,std.bytes.to_str(orig) ?? "") { -2i64 } else { -1i64 } }
+    }
+    if !has_co || !has_upgrade_token(h[co_a..co_b]) { return -1i64 }
+    if !has_up || !std.bytes.eq_ignore_ascii_case(h,up_a,up_b,"websocket") || !has_ve || !std.bytes.eq(h[ve_a..ve_b],b"13") { return -1i64 }
+    let accept: [u8; 28] = [0u8; 28]
+    if !has_ke || !ws_accept_key_into(h[ke_a..ke_b],mut accept) { return -1i64 }
+    p.tx.push_bytes(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
+    p.tx.push_bytes(accept)
+    p.tx.push_bytes(b"\r\n\r\n")
+    let x = Native.random() % 1000000000
+    let y = Native.random() % 1000000000
+    p.sid = "${x}.${y}"
+    let sid = p.sid
+    let pre = b"{\"event\":\"pusher:connection_established\",\"data\":\"{\\\"socket_id\\\":\\\""
+    let suf = b"\\\",\\\"activity_timeout\\\":30}\"}"
+    ws_write_unmasked_header(mut p.tx,1u8,pre.len + sid.len + suf.len)
+    p.tx.push_bytes(pre)
+    p.tx.push_str(sid)
+    p.tx.push_bytes(suf)
+    p.open = true
+    names.waiting -= 1
+    let _ = Native.compact(slot.to_i32())
+    pos.to_i64()
+}
+
+@inline(never)
+fn consume(mut peers: Vec<Peer>, slot: u64, mut names: Book) -> bool needs { Native, std.os.Libc } {
+    let pos = 0u64
+    let n = peers[slot].rx.len()
+    if !peers[slot].open {
+        let r = consume_http(mut peers[slot],slot,mut names,n)
+        if r == -1i64 { return false }
+        if r == -2i64 { return true }
+        pos = r.to_u64()
     }
     while pos < n {
-        match ws_decode_frame(p.rx.view_of()[pos..n],16384) {
+        match ws_decode_frame(peers[slot].rx.view_of()[pos..n],16384) {
             .Incomplete => { break },
             .Frame { frame, consumed } => {
                 if !frame.masked || !frame.fin { return false }
                 let op = frame.opcode
-                if op == 1 { handle(mut p,mut names,slot,frame.payload.view_of()) ?? deny(mut p) }
+                if op == 1 { handle(mut peers,slot,mut names,frame.payload.view_of()) ?? deny(mut peers[slot]) }
                 else if op == 9 || op == 8 {
-                    ws_encode_frame_into(mut p.tx,true,if op == 9 { 10u8 } else { op },frame.payload.view_of(),.None)
-                    if op == 8 { p.closing = true; break }
+                    ws_encode_frame_into(mut peers[slot].tx,true,if op == 9 { 10u8 } else { op },frame.payload.view_of(),.None)
+                    if op == 8 { peers[slot].closing = true; break }
                 } else if op != 10 { return false }
                 pos += consumed
-                if p.tx.len() > 131072 { Native.count(SLOW,1); return false }
+                if peers[slot].tx.len() > 131072 { Native.count(SLOW,1); return false }
             },
             _ => { return false },
         }
     }
     if pos == n {
-        if p.rx.cap() > 512 { p.rx = std.bytes.Bytes.new() } else { p.rx.clear() }
+        peers[slot].rx = std.bytes.Bytes.new()
     } else if pos > 0 {
-        let rest = std.bytes.Bytes.new()
-        rest.push_bytes(p.rx.view_of()[pos..n])
-        p.rx = move rest
+        peers[slot].rx.consume(pos)
     }
     true
 }
 
-fn drop_peer(mut p: Peer, mut names: Book, slot: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
-    if !p.live { return }
-    if !p.open { names.waiting -= 1 }
+@cold
+fn drop_peer(mut peers: Vec<Peer>, slot: u64, mut names: Book, mut poll: std.sys.Poller) needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
+    if !peers[slot].live { return }
+    if !peers[slot].open { names.waiting -= 1 }
     names.count -= 1
     let raw = slot.to_i32()
     std.sys.Poll.deregister(mut poll,raw) ?? ()
     let _ = Native.release(raw)
     std.sys.Net.close_quiet(move std.os.from_raw(raw))
-    for j in 0u64..p.topics.len() {
-        let name = names.topics[p.topics[j].channel].name.clone()
-        unwatch(mut names,p,name)
+    for j in 0u64..peers[slot].topics.len() {
+        let name = names.topics[peers[slot].topics[j].channel.to_u64()].name.clone()
+        unwatch(mut names,peers[slot],name)
     }
-    detach(mut names,mut p)
-    p = Peer {}
+    detach(mut names,mut peers,slot)
+    peers[slot] = Peer {}
+    if slot < names.ready.len() { names.ready[slot] = 0u8 }
 }
 
 // Makes room for a new connection by dropping the one that has been unfinished
 // for longest. Real clients need a moment, so nobody goes before PATIENCE
 // seconds, and never a publisher whose signature has been accepted.
 const PATIENCE: u64 = 3
+@cold
 fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
     loop {
         let a = match b.arrivals.front() { .Some(first) => first, .None => { return false } }
@@ -192,7 +268,7 @@ fn evict(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool ne
         let _ = b.arrivals.pop_front()
         if stale || trusted { continue }
         Native.count(PENDING,1)
-        drop_peer(mut peers[i],mut b,i,mut poll)
+        drop_peer(mut peers,i,mut b,mut poll)
         return true
     }
 }
@@ -203,29 +279,30 @@ const READS_PER_TURN: u64 = 1
 // The ring gets a share of time, since one message may serve 100 large channels.
 const RING_TURN_MS: u64 = 20
 
-fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slot: u64) -> bool needs { std.sys.Poll, std.os.Libc, Native } fails { std.sys.IoError } {
-    let buf: [u8;16384] = [0u8;16384]
+@inline(never)
+fn service(mut peers: Vec<Peer>, slot: u64, raw: i32, mut poll: std.sys.Poller, mut names: Book, mut buf: [u8]) -> bool needs { std.sys.Poll, std.os.Libc, Native } fails { std.sys.IoError } {
     let reads = 0u64
     loop {
-        if p.tx.len() > 0 {
-            let size = if p.retry > 0 { p.retry } else { p.tx.len() }
-            let n = Native.write(raw,p.tx.view_of()[0..size])
+        if peers[slot].tx.len() > 0 {
+            let size = if peers[slot].retry > 0 { peers[slot].retry.to_u64() } else { peers[slot].tx.len() }
+            let n = Native.write(raw,peers[slot].tx.view_of()[0..size])
             if n < 0 { return false }
-            if n == 0 { p.retry = size; break }
-            p.retry = 0
-            if n.to_u64() == p.tx.len() {
-                p.tx = std.bytes.Bytes.new()
-                if p.closing { return false }
+            if n == 0 { peers[slot].retry = size.to_u32(); break }
+            peers[slot].retry = 0
+            if n.to_u64() == peers[slot].tx.len() {
+                peers[slot].tx = std.bytes.Bytes.new()
+                if peers[slot].closing { return false }
             } else {
-                let remain = std.bytes.Bytes.new()
-                remain.push_bytes(p.tx.view_of()[n.to_u64()..p.tx.len()])
-                p.tx = move remain
+                peers[slot].tx.consume(n.to_u64())
             }
             continue
         }
         // Bytes already inside OpenSSL would not wake the poller: read them now.
         if reads >= READS_PER_TURN && Native.buffered(raw) == 0 {
-            std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+            if peers[slot].watch == Watch.Writable {
+                std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+                peers[slot].watch = Watch.Readable
+            }
             return true
         }
         reads += 1
@@ -233,14 +310,20 @@ fn service(mut p: Peer, raw: i32, mut poll: std.sys.Poller, mut names: Book, slo
         if n == -1 { return false }
         if n == -2 { break }
         if n == 0 {
-            std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+            if peers[slot].watch == Watch.Writable {
+                std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
+                peers[slot].watch = Watch.Readable
+            }
             return true
         }
-        p.rx.push_bytes(buf[0..n.to_u64()])
-        if p.rx.len() > 188416 || !consume(mut p,mut names,slot) { return false }
-        if p.open { p.touched = Native.time() }
+        peers[slot].rx.push_bytes(buf[0..n.to_u64()])
+        if peers[slot].rx.len() > 188416 || !consume(mut peers,slot,mut names) { return false }
+        if peers[slot].open { peers[slot].touched = Native.time() }
     }
-    std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
+    if peers[slot].watch != Watch.Writable {
+        std.sys.Poll.modify(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Writable))?
+        peers[slot].watch = Watch.Writable
+    }
     true
 }
 
@@ -254,12 +337,13 @@ const GOODBYES: u64 = 1300
 const LIMIT: u64 = 3000
 
 // False when it is time to exit.
+@cold
 fn wind_down(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> bool needs { std.sys.Net, std.os.Libc, std.sys.Poll, Native } {
     let age = Native.millis()-b.stopping
     if age < REQUESTS { return true }
     if !b.closed {
         b.closed = true
-        for j in 0u64..peers.len() { if peers[j].live && !peers[j].open && !peers[j].closing { drop_peer(mut peers[j],mut b,j,mut poll) } }
+        for j in 0u64..peers.len() { if peers[j].live && !peers[j].open && !peers[j].closing { drop_peer(mut peers,j,mut b,mut poll) } }
     }
     if age >= DELIVERED {
         let part = if age < GOODBYES { age-DELIVERED } else { GOODBYES-DELIVERED }
@@ -267,7 +351,10 @@ fn wind_down(mut b: Book, mut peers: Vec<Peer>, mut poll: std.sys.Poller) -> boo
         while b.parted < end {
             let j = b.parted
             b.parted += 1
-            if peers[j].live && !goodbye(mut peers[j],j,b"\x03\xe9server stopping",mut poll) { drop_peer(mut peers[j],mut b,j,mut poll) }
+            if peers[j].live {
+                if !goodbye(mut peers[j],j,b"\x03\xe9server stopping",mut poll) { drop_peer(mut peers,j,mut b,mut poll) }
+                else { set_ready(mut b.ready,peers[j],j) }
+            }
         }
     }
     b.count > 0 && age < LIMIT
@@ -293,6 +380,7 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     let host = std.os.env("BS_HOST") ?? "127.0.0.1"
     let address = std.sys.SocketAddr.parse_ip(host,Native.port()) ?? return
     let door = std.os.into_raw(move std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 4096, reuse_port: true })?)
+    let _ = Native.nodelay(door)
     let listener = std.os.from_raw(door)
     defer { std.sys.Net.close_quiet(move listener) }
     std.sys.Net.set_nonblocking(listener,true)?
@@ -312,7 +400,8 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     let paused = false
     let full = false
     let ticks = 0u64
-    let inbox: [u8;81920] = [0u8;81920]
+    let inbox = std.bytes.Bytes.zeroed(81920)
+    let read_buf = std.bytes.Bytes.zeroed(16384)
     loop {
         Native.beat()
         let timeout: Option<u64> = if names.pending.len() > 0 { .Some(1000000u64) } else if names.stopping > 0 { .Some(10000000u64) } else if paused { .Some(100000000u64) } else { .None }
@@ -344,9 +433,11 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                     let gone = now > peers[j].touched+ttl
                     let quiet = peers[j].open && now > peers[j].touched+silence/2+(j/5)%(silence/6+1)
                     if gone && peers[j].open { Native.count(SILENT,1) }
-                    if gone || (quiet && !queue_frame(mut peers[j],j,b"\x89\x00",mut poll)) { drop_peer(mut peers[j],mut names,j,mut poll) }
+                    if gone || (quiet && !queue_frame(mut peers[j],j,b"\x89\x00",mut poll)) { drop_peer(mut peers,j,mut names,mut poll) }
+                    else if quiet { set_ready(mut names.ready,peers[j],j) }
                 }
             } else if id == 0 {
+                let accept_now = Native.time()
                 for _ in 0..64 {
                     if names.waiting >= names.room && !evict(mut names,mut peers,mut poll) {
                         // All young: a reconnection storm. Leave the others in the
@@ -373,22 +464,31 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
                         continue
                     }
                     let slot = raw.to_u64()
-                    while peers.len() <= slot { peers.push(Peer {}) }
-                    let now = Native.time()
+                    if peers.len() <= slot {
+                        peers.reserve(slot + 1 - peers.len())
+                        names.ready.reserve(slot + 1 - names.ready.len())
+                        while peers.len() <= slot {
+                            peers.push(Peer {})
+                            names.ready.push(0u8)
+                        }
+                    }
+                    let now = accept_now
                     peers[slot] = Peer { live: true, touched: now }
+                    set_ready(mut names.ready,peers[slot],slot)
                     names.waiting += 1
                     names.count += 1
                     names.arrivals.push_back(Arrival { slot, at: now })
                     std.sys.Poll.register(mut poll,raw,std.sys.Token { raw: slot },std.sys.Interest.of(.Readable))?
                 }
             } else if peers[id].live {
-                let keep = service(mut peers[id],id.to_i32(),mut poll,mut names,id) ?? false
-                if !keep { drop_peer(mut peers[id],mut names,id,mut poll) }
+                let keep = service(mut peers,id,id.to_i32(),mut poll,mut names,mut read_buf.slice_mut(0,16384)) ?? false
+                if !keep { drop_peer(mut peers,id,mut names,mut poll) }
+                else { set_ready(mut names.ready,peers[id],id) }
             }
         }
         if inbound {
             let started = Native.millis()
-            while receive(mut names,mut peers,mut poll,mut inbox) && Native.millis() < started+RING_TURN_MS {}
+            while receive(mut names,mut peers,mut poll,mut inbox.slice_mut(0,81920)) && Native.millis() < started+RING_TURN_MS {}
         }
         flush(mut names)
         Native.gauge(OPEN,names.count-names.waiting)
@@ -405,8 +505,20 @@ fn run() needs { std.sys.Net, std.os.Libc, std.sys.Poll, std.sys.Env, Native } f
     }
 }
 test "RFC 6455 handshake" {
-    assert websocket_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-    assert header(b"GET / HTTP/1.1\r\nuPgRaDe: websocket\r\n\r\n","Upgrade") == "websocket"
+    let accept: [u8; 28] = [0u8; 28]
+    assert ws_accept_key_into(b"dGhlIHNhbXBsZSBub25jZQ==",mut accept)
+    assert std.bytes.eq(accept,b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    assert has_upgrade_token(b"keep-alive, UpGrAdE")
+    assert !has_upgrade_token(b"keep-alive, close")
+    // Verify zero-alloc connection_established matches std.json.encode byte-for-byte.
+    let sid = "123456.789012"
+    let expected_data = std.json.encode("{\"socket_id\":\"${sid}\",\"activity_timeout\":30}")
+    let expected = "{\"event\":\"pusher:connection_established\",\"data\":${expected_data}}"
+    let got = std.bytes.Bytes.new()
+    got.push_bytes(b"{\"event\":\"pusher:connection_established\",\"data\":\"{\\\"socket_id\\\":\\\"")
+    got.push_str(sid)
+    got.push_bytes(b"\\\",\\\"activity_timeout\\\":30}\"}")
+    assert std.bytes.eq(got.view_of(),expected)
 }
 
 

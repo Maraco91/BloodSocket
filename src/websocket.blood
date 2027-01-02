@@ -41,19 +41,18 @@ priv fn ws_accept_from_nonce_into(nonce: [u8; 16], mut key_out: [u8; 24], mut ac
 /// Trims optional leading and trailing HTTP whitespace (` ` and `\t`) and checks
 /// that the key is a canonical 24-character standard base64 encoding of 16 octets
 /// (RFC 6455 §4.1), returning `""` otherwise.
-pub fn bloodsocket.websocket_accept_key(client_key: str) -> str {
+pub fn bloodsocket.ws_accept_key_into(client_key: [u8], mut accept: [u8; 28]) -> bool {
     let lo: u64 = 0u64
-    while lo < client_key.len && bloodsocket.is_ows(client_key.byte(lo)) { lo += 1u64 }
+    while lo < client_key.len && bloodsocket.is_ows(client_key[lo]) { lo += 1u64 }
     let hi: u64 = client_key.len
-    while hi > lo && bloodsocket.is_ows(client_key.byte(hi - 1u64)) { hi -= 1u64 }
-    if hi - lo != 24u64 { return "" }
+    while hi > lo && bloodsocket.is_ows(client_key[hi - 1u64]) { hi -= 1u64 }
+    if hi - lo != 24u64 { return false }
     let key = client_key[lo..hi]
     let nonce: [u8; 16] = [0u8; 16]
-    let size: u64 = std.enc.base64_decode_into(key, std.enc.Base64.Standard, mut nonce) ?? return ""
-    if size != 16u64 { return "" }
-    let accept: [u8; 28] = [0u8; 28]
+    let size: u64 = std.enc.base64_decode_into(key, std.enc.Base64.Standard, mut nonce) ?? return false
+    if size != 16u64 { return false }
     ws_accept_from_key24_into(key, mut accept)
-    std.bytes.to_str(accept) ?? ""
+    true
 }
 
 /// One decoded RFC 6455 frame: FIN, 4-bit opcode and unmasked payload bytes.
